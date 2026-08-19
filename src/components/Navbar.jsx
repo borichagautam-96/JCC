@@ -29,7 +29,9 @@ const Navbar = ({ isOpen, onOpenTeam }) => {
     // than the coordinator queues, which stay on the module flag alone.
     // Operators reach it as well: they correct cost annexures against the card.
     const canViewRates = isPrintCoordinator || isOperator || user?.role === 'admin';
-    const canRequestPrint = ['initiator', 'user', 'admin'].includes(user?.role);
+    // Matches REQUESTOR_ROLES on the server: managers and final approvers raise their
+    // own printing work too, so they get My Printing Jobs / New Printing Job.
+    const canRequestPrint = ['initiator', 'user', 'admin', 'manager', 'final_approver'].includes(user?.role);
 
     const navClass = (active) =>
         `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active
@@ -98,6 +100,12 @@ const Navbar = ({ isOpen, onOpenTeam }) => {
                             <Link to="/print-coordinator" className={navClass(isActive('/print-coordinator'))}>
                                 <CheckSquare size={18} />
                                 <span>Coordinator</span>
+                            </Link>
+                        )}
+                        {isPrintCoordinator && (
+                            <Link to="/print-history" className={navClass(isActive('/print-history'))}>
+                                <History size={18} />
+                                <span>Job History</span>
                             </Link>
                         )}
                         {isPrintCoordinator && (

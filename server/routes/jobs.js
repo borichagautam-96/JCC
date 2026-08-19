@@ -19,6 +19,10 @@ import {
   notifyPrintJobReceiptConfirmed,
   notifyPrintProofReleased,
   notifyPrintReworkAssigned,
+  notifyPrintSampleReady,
+  notifyPrintSampleApproved,
+  notifyPrintSampleRejected,
+  notifyPrintPrintingCompleted,
   notifyPrintReworkCompleted,
   notifyPrintReworkRequested,
 } from '../utils/emailService.js';
@@ -30,8 +34,10 @@ const __dirname = path.dirname(__filename);
 
 const router = express.Router();
 
-// Roles allowed to raise a printing request (same set that creates JCCs).
-const REQUESTOR_ROLES = ['initiator', 'user', 'admin'];
+// Roles allowed to raise a printing request. Managers and final approvers are
+// included: they need printed material like anyone else, and canViewJob already
+// grants them sight of every job — refusing them their OWN request made no sense.
+const REQUESTOR_ROLES = ['initiator', 'user', 'admin', 'manager', 'final_approver'];
 // Editable states — the requestor may add/remove documents and resubmit only here.
 const EDITABLE_STATES = ['draft', 'returned', 'recalled'];
 
@@ -332,6 +338,7 @@ router.put('/:id', authenticateToken, (req, res) => {
          lead_name = ?, edc = ?, recipient_name = ?, recipient_contact = ?,
          recipient_address = ?, vl_review = ?, drp_remarks = ?, pre_printing_checklist = ?,
          purpose = ?, printing_form_available = ?, remarks = ?, location_id = ?,
+         sample_required = ?,
          updated_at = datetime('now')
        WHERE id = ?`
     ).run(
@@ -355,6 +362,10 @@ router.put('/:id', authenticateToken, (req, res) => {
       cleanStr(b.printing_form_available),
       cleanStr(b.remarks),
       locationId,
+      // Whether this run must stop after one set for the requestor to check it. Set on
+      // the request rather than decided at the machine, so a requestor who needs to see
+      // a proof can insist on one.
+      toBit(b.sample_required),
       job.id
     );
     res.json({ message: 'Request updated' });
@@ -472,25 +483,134 @@ router.put('/:id/documents/:docId/file', authenticateToken, upload.single('pdf')
       return res.status(400).json({ error: 'That is the same file that is already attached.' });
     }
 
+    // What changed, and where. Required: a replaced file with no explanation forces the
+    // operator to reprint everything because nothing says only three pages moved. This
+    // is the same information print_job_reworks captures after printing — the two paths
+    // now describe a change the same way.
+    const reason = cleanStr(req.body?.reason);
+    if (!reason) {
+      cleanupUpload();
+      return res.status(400).json({ error: 'Describe what changed in the replacement file.' });
+    }
+    if (reason.length > 1000) {
+      cleanupUpload();
+      return res.status(400).json({ error: 'Keep the description under 1000 characters.' });
+    }
+
+    // Pages are optional — a full-document rewrite has no meaningful subset — but when
+    // given they are validated against the NEW file's page count, so "30-36" cannot be
+    // recorded against a 12-page replacement.
+    let pageInfo = null;
+    const rawPages = cleanStr(req.body?.replaced_pages);
+    if (rawPages) {
+      pageInfo = parsePageList(rawPages, { maxPage: numPages ?? null });
+      if (!pageInfo.ok) {
+        cleanupUpload();
+        return res.status(400).json({ error: pageInfo.error });
+      }
+    }
+
     db.prepare(
       `UPDATE print_job_documents
-          SET pdf_path = ?, pdf_sha256 = ?, num_pages = COALESCE(?, num_pages)
+          SET pdf_path = ?, pdf_sha256 = ?, num_pages = COALESCE(?, num_pages),
+              replaced_pages = ?, replaced_pages_norm = ?, replaced_page_count = ?,
+              replace_reason = ?, pdf_replaced_at = datetime('now'),
+              pdf_replace_count = COALESCE(pdf_replace_count, 0) + 1
         WHERE id = ?`
-    ).run(req.file.filename, hash, numPages, doc.id);
+    ).run(req.file.filename, hash, numPages,
+          pageInfo ? pageInfo.normalised : null,
+          pageInfo ? pageInfo.pages.join(',') : null,
+          pageInfo ? pageInfo.count : null,
+          reason, doc.id);
     db.prepare("UPDATE print_jobs SET updated_at = datetime('now') WHERE id = ?").run(job.id);
 
+    const pageNote = pageInfo
+      ? `pages ${pageInfo.normalised} (${pageInfo.count})`
+      : 'whole document';
     writeAudit(req, 'REPLACE_DOCUMENT_PDF', job.id,
-      `PDF replaced on "${doc.document_name}"${numPages ? ` (${numPages} pages)` : ''}`);
+      `PDF replaced on "${doc.document_name}" — ${pageNote}`
+      + `${numPages ? `, now ${numPages} pages` : ''}. Reason: ${reason}`);
 
     res.json({
       id: doc.id,
       num_pages: numPages ?? doc.num_pages,
-      message: `PDF replaced on "${doc.document_name}".`,
+      replaced_pages: pageInfo ? pageInfo.normalised : null,
+      replaced_page_count: pageInfo ? pageInfo.count : null,
+      replace_reason: reason,
+      message: `PDF replaced on "${doc.document_name}" — ${pageNote}.`,
     });
   } catch (error) {
     cleanupUpload();
     console.error('Error replacing document PDF:', error);
     res.status(500).json({ error: 'Failed to replace the PDF' });
+  }
+});
+
+// ── Note what changed on a document, without replacing its file ───────────────
+//
+// Replacing the PDF asks for a description because the file moved. But a correction is
+// often the other way round — the file is fine and the SPEC changed (quantity, paper,
+// binding), or the requestor simply wants the coordinator to know what they fixed. That
+// had nowhere to go: a saved document's remarks could only be set when the entry was
+// first created, so a recalled request could be corrected with no explanation at all.
+//
+// Writes the same fields the replace flow uses, so both kinds of correction read the
+// same way to the coordinator and operator.
+router.put('/:id/documents/:docId/remark', authenticateToken, (req, res) => {
+  try {
+    const job = db.prepare('SELECT * FROM print_jobs WHERE id = ?').get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Request not found' });
+    if (!canEditJob(req, job)) return res.status(403).json({ error: 'You can only edit your own request' });
+    if (!EDITABLE_STATES.includes(job.status)) {
+      return res.status(400).json({ error: `A ${job.status} request can no longer be edited` });
+    }
+    const doc = db
+      .prepare('SELECT * FROM print_job_documents WHERE id = ? AND job_id = ?')
+      .get(req.params.docId, job.id);
+    if (!doc) return res.status(404).json({ error: 'Document not found' });
+
+    const reason = cleanStr(req.body?.reason);
+    if (!reason) return res.status(400).json({ error: 'Describe what changed.' });
+    if (reason.length > 1000) {
+      return res.status(400).json({ error: 'Keep the description under 1000 characters.' });
+    }
+
+    // Pages are validated against the file CURRENTLY attached — nothing is being
+    // uploaded here, so num_pages is what the remark has to be consistent with.
+    let pageInfo = null;
+    const rawPages = cleanStr(req.body?.replaced_pages);
+    if (rawPages) {
+      pageInfo = parsePageList(rawPages, { maxPage: doc.num_pages ?? null });
+      if (!pageInfo.ok) return res.status(400).json({ error: pageInfo.error });
+    }
+
+    // pdf_replace_count is deliberately NOT incremented: the file did not change, and
+    // inflating it would make the document look churned when only a note was added.
+    db.prepare(
+      `UPDATE print_job_documents
+          SET replaced_pages = ?, replaced_pages_norm = ?, replaced_page_count = ?,
+              replace_reason = ?
+        WHERE id = ?`
+    ).run(pageInfo ? pageInfo.normalised : null,
+          pageInfo ? pageInfo.pages.join(',') : null,
+          pageInfo ? pageInfo.count : null,
+          reason, doc.id);
+    db.prepare("UPDATE print_jobs SET updated_at = datetime('now') WHERE id = ?").run(job.id);
+
+    const pageNote = pageInfo ? `pages ${pageInfo.normalised} (${pageInfo.count})` : 'no specific pages';
+    writeAudit(req, 'DOCUMENT_CHANGE_NOTE', job.id,
+      `Change noted on "${doc.document_name}" — ${pageNote}. Reason: ${reason}`);
+
+    res.json({
+      id: doc.id,
+      replaced_pages: pageInfo ? pageInfo.normalised : null,
+      replaced_page_count: pageInfo ? pageInfo.count : null,
+      replace_reason: reason,
+      message: `Change noted on "${doc.document_name}".`,
+    });
+  } catch (error) {
+    console.error('Error saving document remark:', error);
+    res.status(500).json({ error: 'Failed to save the remark' });
   }
 });
 
@@ -880,6 +1000,119 @@ router.get('/dispatched', authenticateToken, (req, res) => {
 });
 
 // ── Phase 6: available printer operators (with live workload) ───────────────
+// One job's full event trail, for the coordinator history detail panel.
+//
+// GET /logs is a search across all jobs that paginates by job and returns grouped
+// results — asking it for a single job means filtering by a text search that could
+// match others. This answers the direct question instead.
+router.get('/:id/history', authenticateToken, (req, res) => {
+  try {
+    const job = db.prepare('SELECT * FROM print_jobs WHERE id = ?').get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Request not found' });
+    // Same rule as viewing the job itself — no separate, looser permission for its log.
+    if (!canViewJob(req, job)) return res.status(403).json({ error: 'Not authorized' });
+
+    const events = db
+      .prepare(
+        `SELECT id, action, details, user_name, created_at
+           FROM audit_logs
+          WHERE entity_type = 'print_job' AND entity_id = ?
+          ORDER BY created_at ASC, id ASC`
+      )
+      .all(job.id);
+
+    res.json({ events });
+  } catch (error) {
+    console.error('Error fetching job history detail:', error);
+    res.status(500).json({ error: 'Failed to fetch job history' });
+  }
+});
+
+// ── Coordinator job history ─────────────────────────────────────────────────
+//
+// The six coordinator tabs are live work queues: each filters on an in-flight status,
+// so a job disappears from all of them the moment it completes. That left no way to
+// look up a finished job — "what did we print for Gautam last quarter" had to be
+// reconstructed from the activity log event by event.
+//
+// This is the lookup view: every job the coordinator's site has ever handled, newest
+// first, whatever its status. Drafts are excluded — they were never submitted, are
+// invisible to the coordinator everywhere else, and are the requestor's private
+// workspace until they choose to submit.
+router.get('/history', authenticateToken, (req, res) => {
+  try {
+    if (!isCoordinator(req)) return res.status(403).json({ error: 'Coordinators only' });
+    const loc = scopeLocation(req);
+
+    // Bounded by default so a site with years of history does not send everything on
+    // first paint. The client asks for more when the user pages.
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+
+    // Filters are applied in SQL rather than in the browser: filtering a truncated page
+    // would search only what happened to be fetched, which silently misses matches.
+    const where = [`j.status != 'draft'`, locScopeSql()];
+    const args = [loc, loc];
+
+    const status = String(req.query.status || '').trim();
+    if (status && status !== 'all') { where.push('j.status = ?'); args.push(status); }
+
+    const search = String(req.query.search || '').trim();
+    if (search) {
+      where.push(`(j.job_number LIKE ? OR j.request_id LIKE ? OR u.name LIKE ?
+                   OR j.project_name LIKE ? OR j.debit_code LIKE ?)`);
+      const like = `%${search}%`;
+      args.push(like, like, like, like, like);
+    }
+
+    // Half-open on the upper bound so a job submitted late on the "to" day is included;
+    // date(submitted_at) <= to would drop anything with a time component otherwise.
+    const from = String(req.query.from || '').trim();
+    if (from) { where.push('date(j.submitted_at) >= date(?)'); args.push(from); }
+    const to = String(req.query.to || '').trim();
+    if (to) { where.push('date(j.submitted_at) <= date(?)'); args.push(to); }
+
+    const whereSql = `WHERE ${where.join(' AND ')}`;
+
+    const total = db.prepare(
+      `SELECT COUNT(*) AS c FROM print_jobs j JOIN users u ON j.created_by = u.id ${whereSql}`
+    ).get(...args).c;
+
+    const jobs = db
+      .prepare(
+        `SELECT j.*, u.name AS requestor_name, u.ps_number AS requestor_ps,
+                op.name AS operator_name, l.name AS location_name,
+                (SELECT COUNT(*) FROM print_job_documents d WHERE d.job_id = j.id) AS document_count,
+                ca.annexure_no, ca.status AS annexure_status,
+                ca.grand_total_paise AS annexure_total_paise
+         FROM print_jobs j
+         JOIN users u ON j.created_by = u.id
+         LEFT JOIN users op ON j.assigned_operator_id = op.id
+         LEFT JOIN locations l ON j.location_id = l.id
+         LEFT JOIN cost_annexures ca ON ca.job_id = j.id AND ca.status != 'superseded'
+         ${whereSql}
+         ORDER BY COALESCE(j.submitted_at, j.created_at) DESC
+         LIMIT ? OFFSET ?`
+      )
+      .all(...args, limit, offset);
+
+    // The statuses actually present, so the filter offers only what exists here rather
+    // than every status the system defines.
+    const statuses = db
+      .prepare(
+        `SELECT j.status, COUNT(*) AS c FROM print_jobs j
+          WHERE j.status != 'draft' AND ${locScopeSql()}
+          GROUP BY j.status ORDER BY c DESC`
+      )
+      .all(loc, loc);
+
+    res.json({ jobs, total, limit, offset, statuses });
+  } catch (error) {
+    console.error('Error fetching job history:', error);
+    res.status(500).json({ error: 'Failed to fetch job history' });
+  }
+});
+
 router.get('/operators', authenticateToken, (req, res) => {
   try {
     if (!isCoordinator(req)) return res.status(403).json({ error: 'Coordinators only' });
@@ -980,12 +1213,14 @@ router.get('/assigned', authenticateToken, (req, res) => {
     const jobs = db
       .prepare(
         `SELECT j.*, u.name AS requestor_name, l.name AS location_name,
-                (SELECT COUNT(*) FROM print_job_documents d WHERE d.job_id = j.id) AS document_count
+                (SELECT COUNT(*) FROM print_job_documents d WHERE d.job_id = j.id) AS document_count,
+                (SELECT COALESCE(SUM(d.quantity), 0) FROM print_job_documents d WHERE d.job_id = j.id) AS copies_ordered
          FROM print_jobs j
          JOIN users u ON j.created_by = u.id
          LEFT JOIN locations l ON j.location_id = l.id
          WHERE (j.assigned_operator_id = ? AND j.status IN ('assigned','printing','paused','printing_completed',
-                                                             'ready_for_collection','rework_requested','rework_printing'))
+                                                             'ready_for_collection','rework_requested','rework_printing',
+                                                             'sample_review','printing_remainder'))
             OR (j.status = 'accepted' AND j.assigned_operator_id IS NULL)
          ORDER BY (CASE WHEN j.assigned_operator_id = ? THEN 0 ELSE 1 END), j.priority DESC, j.submitted_at ASC`
       )
@@ -1218,9 +1453,217 @@ router.put('/:id/documents/:docId/finishing', authenticateToken, (req, res) => {
 
 // ── Phase 8→9: complete printing, then mark ready for collection ────────────
 router.post('/:id/complete-printing', authenticateToken, (req, res) => {
-  try { return operatorTransition(req, res, { from: ['printing', 'paused'], to: 'printing_completed', tsCol: 'printing_completed_at', action: 'COMPLETE_PRINTING',
-    done: (job) => notifyUser(job.created_by, 'Printing Completed', `${jobLabel(job)} finished printing and is being prepared.`, 'info') }); }
+  try {
+    // A requestor who asked for sample approval must get it. Without this the operator
+    // could tick "Complete Printing" and the whole run would be printed unchecked —
+    // exactly what the flag exists to prevent.
+    const j = db.prepare('SELECT status, sample_required, sample_verdict_at FROM print_jobs WHERE id = ?').get(req.params.id);
+    if (j && j.sample_required && !j.sample_verdict_at && j.status !== 'printing_remainder') {
+      return res.status(400).json({
+        error: 'This job needs a sample approved first. Send a sample for approval before completing it.',
+      });
+    }
+    return operatorTransition(req, res, { from: ['printing', 'paused', 'printing_remainder'], to: 'printing_completed', tsCol: 'printing_completed_at', action: 'COMPLETE_PRINTING',
+    done: (job) => {
+      notifyUser(job.created_by, 'Printing Completed', `${jobLabel(job)} finished printing and is being prepared.`, 'info');
+      notifyCoordinators('Printing completed', `${jobLabel(job)} has finished printing — arrange finishing and handover.`);
+      // The requestor AND the coordinators: one is waiting for their documents, the
+      // other has to move the job on. Neither should have to be watching a screen.
+      fireEmail(notifyPrintPrintingCompleted(
+        buildEmailJob(job, {
+          recipientName: getUserContact(job.created_by).name,
+          sampleApproved: !!job.sample_verdict_at,
+        }),
+        [getUserContact(job.created_by).email, ...coordinatorContacts().map((c) => c.email)]
+      ));
+    } }); }
   catch (e) { console.error(e); res.status(500).json({ error: 'Failed to complete printing' }); }
+});
+
+// ── Sample-set approval ──────────────────────────────────────────────────────
+//
+// Print ONE set, have the requestor check the physical copy, then print the rest. The
+// older proof flow (release-proof / proof-verdict, further down) releases a copy only
+// AFTER the whole run is printed, which prevents no waste — approving a sample of 100
+// already-printed copies saves nothing. This stops the run mid-print instead.
+//
+//   printing → sample_review → printing_remainder → printing_completed
+//                   ↓ corrections reported
+//              rework_requested   (the existing rework path, unchanged)
+//
+// Any operator may send a sample. `sample_required` is the requestor INSISTING on one:
+// it blocks completion until a sample has been approved.
+
+/** Total copies ordered across the job's documents. */
+const totalCopies = (jobId) => db.prepare(
+  'SELECT COALESCE(SUM(quantity), 0) AS n FROM print_job_documents WHERE job_id = ?'
+).get(jobId).n;
+
+// The operator has run the first set and is handing it over for checking.
+router.post('/:id/sample-sent', authenticateToken, (req, res) => {
+  try {
+    const job = db.prepare('SELECT * FROM print_jobs WHERE id = ?').get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    if (!isAssignedOperator(req, job)) return res.status(403).json({ error: 'Only the assigned operator can do this' });
+    if (!['printing', 'paused'].includes(job.status)) {
+      return res.status(400).json({ error: `Only a job being printed can send a sample (this one is ${job.status})` });
+    }
+    // Deliberately NOT gated on sample_required. The operator is at the machine and is
+    // the one who can see that this is a 100-page colour run where a mistake wastes real
+    // money — the requestor ticking a box days earlier is a worse judge of that.
+    //
+    // sample_required means the requestor INSISTS on a sample: it blocks
+    // complete-printing until one is approved. It never blocks sending one.
+
+    const ordered = totalCopies(job.id);
+    const size = Number.parseInt(req.body?.sample_size, 10);
+    if (!Number.isFinite(size) || size < 1) {
+      return res.status(400).json({ error: 'Enter how many sets you printed.' });
+    }
+    // A single-copy order cannot be sampled: there is one set, and it IS the delivery.
+    // Said plainly, because the operator's only way forward is a different button.
+    if (ordered === 1) {
+      return res.status(400).json({
+        error: 'This job is a single copy — there is no remainder to hold back. '
+             + 'Show it to the requestor if you want it checked, then use Complete Printing.',
+      });
+    }
+    // Otherwise a "sample" of the whole order is not a sample: nothing would be left to
+    // print after approval, and the remainder step would be a no-op.
+    if (ordered > 0 && size >= ordered) {
+      return res.status(400).json({
+        error: `That is the whole order (${ordered}). Print fewer than ${ordered} for a sample, `
+             + 'or use Complete Printing if the run is finished.',
+      });
+    }
+
+    db.prepare(
+      `UPDATE print_jobs
+          SET status='sample_review', sample_size=?, sample_sent_at=datetime('now'),
+              sample_verdict_at=NULL, sample_verdict_by=NULL, sample_verdict_by_name=NULL,
+              sample_recorded_by=NULL, sample_notes=NULL, updated_at=datetime('now')
+        WHERE id=?`
+    ).run(size, job.id);
+
+    writeAudit(req, 'SAMPLE_SENT', job.id,
+      `${jobLabel(job)} — ${size} set(s) printed and sent for approval${ordered ? ` (of ${ordered})` : ''}`);
+    notifyUser(job.created_by, 'Sample ready for your approval',
+      `${jobLabel(job)} — ${size} set(s) printed. Check the copy and approve it so the rest can be printed.`, 'info');
+    // Emailed as well as notified in-app: this step holds a press, and an in-app badge
+    // only reaches someone already logged in and looking at the bell.
+    notifyCoordinators('Sample sent for approval',
+      `${jobLabel(job)} — ${size} set(s) printed and with the requestor for approval.`);
+    fireEmail(notifyPrintSampleReady(
+      buildEmailJob(job, { sampleSize: size, remaining: ordered ? ordered - size : null }),
+      [getUserContact(job.created_by).email, ...coordinatorContacts().map((c) => c.email)]
+    ));
+
+    res.json({
+      status: 'sample_review',
+      sample_size: size,
+      remaining: ordered ? ordered - size : null,
+      message: `Sample sent for approval. ${ordered ? `${ordered - size} set(s) remain.` : ''}`.trim(),
+    });
+  } catch (error) {
+    console.error('Error sending sample:', error);
+    res.status(500).json({ error: 'Failed to send the sample' });
+  }
+});
+
+// The verdict on the physical sample.
+//
+// The requestor decides. A coordinator may RECORD a verdict for someone who approved at
+// the counter — stored as the requestor's decision with the coordinator noted as the
+// recorder, so the trail never claims the coordinator made the call.
+router.post('/:id/sample-verdict', authenticateToken, (req, res) => {
+  try {
+    const job = db.prepare('SELECT * FROM print_jobs WHERE id = ?').get(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+    if (job.status !== 'sample_review') {
+      return res.status(400).json({ error: `This job is not awaiting sample approval (it is ${job.status})` });
+    }
+
+    const isOwner = job.created_by === req.user.id;
+    const recording = !isOwner && (isCoordinator(req) || req.user.role === 'admin');
+    if (!isOwner && !recording) {
+      return res.status(403).json({ error: 'Only the requestor can approve their own sample' });
+    }
+
+    const approved = req.body?.approved === true || req.body?.approved === 'true';
+    const notes = cleanStr(req.body?.notes);
+    // A rejection without a reason leaves the operator nothing to act on.
+    if (!approved && !notes) {
+      return res.status(400).json({ error: 'Describe what is wrong with the sample.' });
+    }
+
+    const owner = db.prepare('SELECT id, name FROM users WHERE id = ?').get(job.created_by);
+    const decidedByName = owner?.name || 'Requestor';
+    const onBehalf = recording ? ` (recorded by ${req.user.name})` : '';
+
+    if (approved) {
+      const ordered = totalCopies(job.id);
+      const remaining = ordered ? Math.max(ordered - (job.sample_size || 0), 0) : null;
+
+      db.prepare(
+        `UPDATE print_jobs
+            SET status='printing_remainder', sample_verdict_at=datetime('now'),
+                sample_verdict_by=?, sample_verdict_by_name=?, sample_recorded_by=?,
+                sample_notes=?, updated_at=datetime('now')
+          WHERE id=?`
+      ).run(job.created_by, decidedByName, recording ? req.user.id : null, notes, job.id);
+
+      writeAudit(req, 'SAMPLE_APPROVED', job.id,
+        `${jobLabel(job)} sample approved by ${decidedByName}${onBehalf}`
+        + `${remaining != null ? ` — ${remaining} set(s) to print` : ''}${notes ? ` — ${notes}` : ''}`);
+
+      if (job.assigned_operator_id) {
+        notifyUser(job.assigned_operator_id, 'Sample approved — print the rest',
+          `${jobLabel(job)} — the sample was approved${remaining != null ? `; print the remaining ${remaining} set(s).` : '.'}`,
+          'success');
+        // The operator has been idle on this job since the sample went out.
+        fireEmail(notifyPrintSampleApproved(
+          buildEmailJob(job, { remaining, approvedByName: decidedByName }),
+          getUserContact(job.assigned_operator_id).email
+        ));
+      }
+      return res.json({
+        status: 'printing_remainder',
+        remaining,
+        message: `Sample approved.${remaining != null ? ` ${remaining} set(s) to print.` : ''}`,
+      });
+    }
+
+    // Rejected: hand to the rework path that already exists, rather than inventing a
+    // second correction mechanism.
+    db.prepare(
+      `UPDATE print_jobs
+          SET status='rework_requested', sample_verdict_at=datetime('now'),
+              sample_verdict_by=?, sample_verdict_by_name=?, sample_recorded_by=?,
+              sample_notes=?, updated_at=datetime('now')
+        WHERE id=?`
+    ).run(job.created_by, decidedByName, recording ? req.user.id : null, notes, job.id);
+
+    writeAudit(req, 'SAMPLE_REJECTED', job.id,
+      `${jobLabel(job)} sample rejected by ${decidedByName}${onBehalf} — ${notes}`);
+    notifyCoordinators('Sample rejected', `${jobLabel(job)} — ${notes}`);
+    if (job.assigned_operator_id) {
+      notifyUser(job.assigned_operator_id, 'Sample rejected — hold the run',
+        `${jobLabel(job)} — do not print the remainder. ${notes}`, 'warning');
+    }
+    // Stopping the press is time-critical, so this one goes to the operator AND the
+    // coordinators rather than relying on whoever happens to be at a screen.
+    fireEmail(notifyPrintSampleRejected(
+      buildEmailJob(job, { approvedByName: decidedByName, sampleNotes: notes }),
+      [
+        job.assigned_operator_id ? getUserContact(job.assigned_operator_id).email : null,
+        ...coordinatorContacts().map((c) => c.email),
+      ].filter(Boolean)
+    ));
+    res.json({ status: 'rework_requested', message: 'Corrections reported. The run is on hold.' });
+  } catch (error) {
+    console.error('Error recording sample verdict:', error);
+    res.status(500).json({ error: 'Failed to record the verdict' });
+  }
 });
 
 router.post('/:id/ready', authenticateToken, (req, res) => {

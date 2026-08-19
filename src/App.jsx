@@ -13,6 +13,7 @@ import JobHistoryPage from './pages/JobHistoryPage';
 import PrintCoordinatorPage from './pages/PrintCoordinatorPage';
 import PrintOperatorPage from './pages/PrintOperatorPage';
 import PrintReportsPage from './pages/PrintReportsPage';
+import PrintJobHistoryPage from './pages/PrintJobHistoryPage';
 import PrintLogsPage from './pages/PrintLogsPage';
 import LocationManagementPage from './pages/LocationManagementPage';
 import HubPage from './pages/HubPage';
@@ -282,7 +283,21 @@ const AppContent = () => {
                         <Route
                             path="/job-creation"
                             element={
-                                <ProtectedRoute allowedRoles={['initiator', 'user', 'admin']}>
+                                <ProtectedRoute allowedRoles={['initiator', 'user', 'admin', 'manager', 'final_approver']}>
+                                    <JobCreationPage />
+                                </ProtectedRoute>
+                            }
+                        />
+
+                        {/* Correcting a returned or recalled request. Same component —
+                            the fields and validation are identical — but its own URL, so
+                            the address bar and page title say "edit" rather than
+                            "job-creation / Create Printing Job", which read like the
+                            request was about to be raised a second time. */}
+                        <Route
+                            path="/job-edit/:jobId"
+                            element={
+                                <ProtectedRoute allowedRoles={['initiator', 'user', 'admin', 'manager', 'final_approver']}>
                                     <JobCreationPage />
                                 </ProtectedRoute>
                             }
@@ -291,7 +306,7 @@ const AppContent = () => {
                         <Route
                             path="/job-history"
                             element={
-                                <ProtectedRoute allowedRoles={['initiator', 'user', 'admin']}>
+                                <ProtectedRoute allowedRoles={['initiator', 'user', 'admin', 'manager', 'final_approver']}>
                                     <JobHistoryPage />
                                 </ProtectedRoute>
                             }
@@ -324,6 +339,15 @@ const AppContent = () => {
                                 <ProtectedRoute requireAnyFlag={['is_printer_coordinator', 'is_printer_operator']}
                                                 allowAdmin allowRoles={['manager']}>
                                     <PrintingCostPage />
+                                </ProtectedRoute>
+                            }
+                        />
+
+                        <Route
+                            path="/print-history"
+                            element={
+                                <ProtectedRoute requireFlag="is_printer_coordinator">
+                                    <PrintJobHistoryPage />
                                 </ProtectedRoute>
                             }
                         />

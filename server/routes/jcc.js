@@ -543,6 +543,29 @@ const insertSupplierAckEvent = ({ voucherId, tokenId = null, eventType, eventByE
   }
 };
 
+// A PO on a claim must exist in the master, because that is what the budget is checked
+// against. An unrecognised number gets no ceiling — the lookup finds nothing and the
+// guard falls through — so it is rejected rather than stored.
+//
+// Returns the CANONICAL po_number from the master, so "p0l010751" typed in any casing
+// is stored exactly as the master spells it. Without that, budget totals split across
+// spellings of the same PO and every one of them looks under budget.
+const resolvePoNumber = (raw) => {
+  const value = String(raw ?? '').trim();
+  if (!value) return { ok: true, poNumber: null };   // a claim need not cite a PO
+  const row = db.prepare(
+    'SELECT po_number FROM purchase_orders WHERE UPPER(TRIM(po_number)) = UPPER(TRIM(?)) LIMIT 1'
+  ).get(value);
+  if (!row) {
+    return {
+      ok: false,
+      error: `PO ${value} is not in the purchase order master. `
+           + 'Select a PO from the list, or ask an administrator to add it first.',
+    };
+  }
+  return { ok: true, poNumber: row.po_number };
+};
+
 const resolveSupplierRecipient = (supplierName) => {
   const normalizedName = String(supplierName || '').trim();
   if (!normalizedName) return null;
@@ -1427,7 +1450,7 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
       basicAmount,
       grossAmount,
       natureOfExpenses,
-      poNumber,
+      poNumber: rawPoNumber,
       projectCode,
       projectName,
       projectAmount,
@@ -1441,6 +1464,13 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
 
     // Normalize the outdoor-duty flag (multipart form fields arrive as strings)
     const isOutdoorDuty = outdoorDuty === true || outdoorDuty === 'true' || outdoorDuty === 'on' || outdoorDuty === '1';
+
+    // Validated and canonicalised before ANY later use — the budget guard, the buyer
+    // lookup and the stored row must all see the master's spelling, not the submitted
+    // casing, or the same PO splits into several and each looks under budget.
+    const poCheck = resolvePoNumber(rawPoNumber);
+    if (!poCheck.ok) return res.status(400).json({ error: poCheck.error });
+    const poNumber = poCheck.poNumber;
 
     const normalizedClaimedDate = String(claimedDate || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedClaimedDate)) {
@@ -2859,6 +2889,35 @@ router.post('/approve-level-2/:id', authenticateToken, authorizeRoles('final_app
           let pdfArtifact = null;
           try {
             pdfArtifact = await createVoucherPdfArtifact(voucher.id);
+
+            // The JCC PDF, plus the invoice the claimant uploaded when raising it. The
+            // buyer has no access to this system, so the mail is the only place they can
+            // see the source document the JCC was built from.
+            const buyerAttachments = [{
+              filename: pdfArtifact.downloadFilename,
+              path: pdfArtifact.pdfPath
+            }];
+
+            // Attach the invoice only when the file is really on disk. A missing or
+            // deleted upload must not throw here — that would cost the buyer the JCC
+            // PDF as well, which is worse than sending it without the invoice.
+            const invoiceFile = String(voucher.attachment_path || '').trim();
+            if (invoiceFile) {
+              // Stored as a bare filename by the upload handler; the directory is fixed.
+              const invoicePath = path.join(__dirname, '../../uploads/vouchers', path.basename(invoiceFile));
+              if (fs.existsSync(invoicePath)) {
+                // Named for the buyer, not by the internal 'voucher-<timestamp>' filename.
+                const ext = path.extname(invoicePath) || '.pdf';
+                const invoiceLabel = String(voucher.invoice_number || '').trim().replace(/[^A-Za-z0-9._-]+/g, '_');
+                buyerAttachments.push({
+                  filename: `Invoice-${invoiceLabel || jccDisplayId}${ext}`,
+                  path: invoicePath
+                });
+              } else {
+                console.warn(`[Email] Buyer notice ${jccDisplayId}: invoice file missing on disk (${invoiceFile}); sending JCC PDF only`);
+              }
+            }
+
             const buyerPayload = {
               buyerName: voucher.buyer_name || 'Buyer',
               poNumber: voucher.po_number || '-',
@@ -2866,7 +2925,8 @@ router.post('/approve-level-2/:id', authenticateToken, authorizeRoles('final_app
               amount: voucher.basic_amount || '-',
               invoiceNumber: voucher.invoice_number || '-',
               jccId: jccDisplayId,
-              pdfLink: voucherData.jccLink || ''
+              pdfLink: voucherData.jccLink || '',
+              hasInvoice: buyerAttachments.length > 1
             };
 
             await sendEmail(
@@ -2882,7 +2942,9 @@ router.post('/approve-level-2/:id', authenticateToken, authorizeRoles('final_app
                       <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Invoice Number</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${payload.invoiceNumber}</td></tr>
                       <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Amount</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">INR ${payload.amount}</td></tr>
                     </table>
-                    <p>JCC PDF is attached for your reference.</p>
+                    <p>${payload.hasInvoice
+                      ? 'The JCC PDF and the supplier invoice it was raised against are attached for your reference.'
+                      : 'JCC PDF is attached for your reference.'}</p>
                     ${payload.pdfLink ? `<p>Download link: <a href="${payload.pdfLink}" style="color:#2563eb;">${payload.jccId} PDF</a></p>` : ''}
                   </div>
                 `
@@ -2892,10 +2954,7 @@ router.post('/approve-level-2/:id', authenticateToken, authorizeRoles('final_app
                 entityType: 'buyer_notice',
                 entityId: jccDisplayId,
                 templateName: 'buyerJccApproved',
-                attachments: [{
-                  filename: pdfArtifact.downloadFilename,
-                  path: pdfArtifact.pdfPath
-                }]
+                attachments: buyerAttachments
               }
             );
           } catch (buyerEmailError) {
@@ -3089,6 +3148,12 @@ router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
       return res.status(400).json({ error: 'Only rejected or recalled claims can be resubmitted' });
     }
 
+    // Same rule as creation: a resubmit must not be able to move a claim onto a PO that
+    // does not exist, which would leave it with no budget ceiling.
+    const poCheck = resolvePoNumber(po_number || voucher.po_number);
+    if (!poCheck.ok) return res.status(400).json({ error: poCheck.error });
+    const resolvedPo = poCheck.poNumber;
+
     // Update voucher and reset approval status
     db.prepare(`
       UPDATE voucher_requests SET
@@ -3125,7 +3190,7 @@ router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
       gross_amount || voucher.gross_amount,
       basic_amount || voucher.basic_amount,
       deriveGstRate(basic_amount || voucher.basic_amount, gross_amount || voucher.gross_amount),
-      po_number || voucher.po_number,
+      resolvedPo,
       invoice_number || voucher.invoice_number,
       voucherId
     );
@@ -3267,11 +3332,15 @@ router.post('/vouchers/:id/respond-info', authenticateToken, (req, res) => {
 
     const returnLevel = Number(voucher.info_requested_level) === 2 ? 2 : 1;
     const note = String(responseNote || '').trim();
+    // Answering an approver's query must not smuggle in an unknown PO either.
+    const infoPoCheck = resolvePoNumber(po_number || voucher.po_number);
+    if (!infoPoCheck.ok) return res.status(400).json({ error: infoPoCheck.error });
+
     const merged = {
       description: description !== undefined ? description : voucher.description,
       gross_amount: gross_amount || voucher.gross_amount,
       basic_amount: basic_amount || voucher.basic_amount,
-      po_number: po_number || voucher.po_number,
+      po_number: infoPoCheck.poNumber,
       invoice_number: invoice_number || voucher.invoice_number,
     };
 
@@ -3427,7 +3496,9 @@ router.post('/vouchers/:id/auto-extract-materials', authenticateToken, async (re
     if (!isOwner && !isPrivileged) return res.status(403).json({ error: 'Not authorized' });
 
     if (!voucher.attachment_path) return res.status(400).json({ error: 'No invoice attached to this voucher' });
-    const filePath = path.join(__dirname, '../../uploads', voucher.attachment_path);
+    // uploads/vouchers, matching where multer writes and what the download route
+    // reads. This joined 'uploads/<filename>' and so never found the file.
+    const filePath = path.join(__dirname, '../../uploads/vouchers', path.basename(voucher.attachment_path));
     if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Attached invoice file not found' });
 
     const data = await extractInvoiceData(filePath, 'application/pdf');

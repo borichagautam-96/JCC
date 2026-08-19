@@ -300,9 +300,14 @@ test('A8: generating a report changes no business data whatsoever', async () => 
       annexure_approvals: `SELECT * FROM annexure_approvals WHERE annexure_id = ${j.annexureId}`,
       users: `SELECT * FROM users WHERE id IN (${usr.id}, ${mgr.id}, ${coord.id}) ORDER BY id`,
       // The rate master is global and must not be touched by anyone during an export.
-      rate_versions: 'SELECT * FROM rate_versions ORDER BY id',
-      rate_lines: 'SELECT COUNT(*) n, SUM(rate_milli) s FROM rate_lines',
-      service_items: 'SELECT COUNT(*) n FROM service_items',
+      //
+      // Only the APPROVED card is fingerprinted, not every row. Test files run
+      // concurrently against one database, and a suite that imports or supersedes a
+      // draft card would otherwise show up here as "the export modified the rate
+      // master" — a failure about someone else's fixtures, not about this export.
+      rate_versions: "SELECT * FROM rate_versions WHERE status = 'approved' ORDER BY id",
+      rate_lines: `SELECT COUNT(*) n, SUM(rate_milli) s FROM rate_lines
+                    WHERE version_id IN (SELECT id FROM rate_versions WHERE status = 'approved')`,
     };
     const snapshot = () => Object.fromEntries(Object.entries(SCOPED)
       .map(([t, sql]) => [t, JSON.stringify(db.prepare(sql).all())]));

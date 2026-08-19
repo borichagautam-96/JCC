@@ -1,20 +1,22 @@
-node_modules
-dist
+node_modules/
+dist/
 .env
-.vscode
-.idea
+.vscode/
+.idea/
 *.db
 *.tar
 *.zip
-backups
+backups/
+
 # Runtime data — live database and its SQLite journals
 data/
 *.db-shm
 *.db-wal
 database.backup-*
 
-# User uploads (invoices, vouchers, print jobs) — never commit
+# User uploads — never commit
 uploads/
+
 
 # Scratch / debug output
 temp/
@@ -24,3 +26,4 @@ debug_*.txt
 *.log
 build_log.txt
 *.traineddata.tmp
+.tmp-dash.mjs

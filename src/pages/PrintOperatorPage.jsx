@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDateTime } from '../utils/datetime';
-import CostEditor from '../components/CostEditor';
 
 const STATUS_LABEL = {
     accepted: { cls: 'bg-sky-100 text-sky-800', label: 'Available — pick up' },
@@ -16,6 +15,103 @@ const STATUS_LABEL = {
     recalled: { cls: 'bg-slate-100 text-slate-700', label: 'Recalled' },
     rework_requested: { cls: 'bg-orange-100 text-orange-800', label: 'Rework Pending' },
     rework_printing: { cls: 'bg-purple-100 text-purple-800', label: 'Rework Printing' },
+    sample_review: { cls: 'bg-amber-100 text-amber-800', label: 'Awaiting Sample Approval' },
+    printing_remainder: { cls: 'bg-purple-100 text-purple-800', label: 'Printing Remainder' },
+};
+
+// The request as the requestor raised it.
+//
+// The queue row carries job number, requestor and status — enough to pick work up, but
+// not enough to run it. Everything that decides HOW a job is printed and handed over
+// (classification, deadline, who collects it, the special instructions) already comes
+// back from /api/jobs/assigned and was simply never rendered.
+//
+// Grouped by what the operator does with it rather than by table column order: what to
+// print, when it is due, who gets it, and any warning that changes handling.
+const Field = ({ label, value, strong = false, tone = null }) => {
+    const text = value == null || String(value).trim() === '' ? null : String(value);
+    return (
+        <div>
+            <div className="text-muted" style={{ fontSize: '0.68rem', textTransform: 'uppercase',
+                                                 letterSpacing: '0.04em', marginBottom: '0.1rem' }}>
+                {label}
+            </div>
+            <div style={{ fontSize: '0.84rem', fontWeight: strong ? 700 : 500,
+                          color: tone || (text ? 'var(--text-strong)' : 'var(--text-muted)') }}>
+                {text || '—'}
+            </div>
+        </div>
+    );
+};
+
+const RequestDetails = ({ job }) => {
+    // A classified document changes how the printout is handled and stored, so it is
+    // called out rather than sitting quietly among the other fields.
+    const restricted = job.classification && !/not applicable/i.test(job.classification);
+
+    return (
+        <div style={{ padding: '0.85rem 1rem', marginBottom: '0.75rem', borderRadius: '10px',
+                      background: 'var(--surface-1)', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.7rem', flexWrap: 'wrap' }}>
+                <strong style={{ color: 'var(--text-strong)', fontSize: '0.9rem' }}>Request details</strong>
+                <span className="text-muted" style={{ fontSize: '0.78rem' }}>
+                    {job.request_id}{job.job_number ? ` · ${job.job_number}` : ''}
+                </span>
+                {restricted && (
+                    <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '0.15rem 0.5rem',
+                                   borderRadius: '999px', background: 'rgba(220,38,38,0.12)', color: '#B91C1C' }}>
+                        {job.classification}
+                    </span>
+                )}
+                {job.priority > 0 && (
+                    <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '0.15rem 0.5rem',
+                                   borderRadius: '999px', background: 'rgba(234,88,12,0.12)', color: '#C2410C' }}>
+                        RUSH
+                    </span>
+                )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                          gap: '0.7rem 1rem' }}>
+                <Field label="Requestor" value={job.requestor_name} strong />
+                <Field label="PS No." value={job.employee_id} />
+                <Field label="Department" value={[job.department_name, job.department_code].filter(Boolean).join(' · ')} />
+                <Field label="Debit code" value={job.debit_code} />
+                <Field label="Project" value={job.project_name} />
+                <Field label="DT number" value={job.dt_number} />
+                <Field label="Shipset / batch" value={job.shipset_batch} />
+                <Field label="Team lead" value={job.lead_name} />
+                <Field label="Total pages" value={job.number_of_pages} />
+                {/* EDC is the date the requestor needs it by — the one field that decides
+                    what to print first. */}
+                <Field label="Needed by (EDC)" value={job.edc} strong tone={job.edc ? '#B45309' : null} />
+                <Field label="Purpose" value={job.purpose} />
+                <Field label="Site" value={job.location_name} />
+                <Field label="Submitted" value={job.submitted_at ? formatDateTime(job.submitted_at) : null} />
+                <Field label="Collected by" value={job.recipient_name} />
+                <Field label="Contact" value={job.recipient_contact} />
+            </div>
+
+            {(job.recipient_address || job.remarks || job.pre_printing_checklist
+              || job.printing_form_available || job.vl_review || job.drp_remarks
+              || job.coordinator_remarks) && (
+                <div style={{ marginTop: '0.75rem', paddingTop: '0.7rem', borderTop: '1px solid var(--border)',
+                              display: 'grid', gap: '0.5rem' }}>
+                    {job.recipient_address && <Field label="Delivery address" value={job.recipient_address} />}
+                    {job.remarks && <Field label="Requestor remarks" value={job.remarks} />}
+                    {job.pre_printing_checklist && <Field label="Pre-printing checklist" value={job.pre_printing_checklist} />}
+                    {job.printing_form_available && <Field label="Printing form available" value={job.printing_form_available} />}
+                    {job.vl_review && <Field label="VL review" value={job.vl_review} />}
+                    {job.drp_remarks && <Field label="DRP remarks" value={job.drp_remarks} />}
+                    {/* The coordinator verified this job before it reached the queue; if
+                        they left a note it is an instruction, not background. */}
+                    {job.coordinator_remarks && (
+                        <Field label="Coordinator note" value={job.coordinator_remarks} strong tone="#B45309" />
+                    )}
+                </div>
+            )}
+        </div>
+    );
 };
 
 const PrintOperatorPage = () => {
@@ -39,7 +135,12 @@ const PrintOperatorPage = () => {
     const openReworkPdf = async (jobId, reworkRowId) => {
         try {
             const res = await fetch(`/api/jobs/${jobId}/reworks/${reworkRowId}/file`, { headers: authHeaders() });
-            if (!res.ok) return;
+            if (!res.ok) {
+                const detail = await res.json().catch(() => ({}));
+                await dialog.alert(detail.error || `Could not open the revised PDF (error ${res.status}).`,
+                    { title: 'Cannot open document', variant: 'error' });
+                return;
+            }
             const blob = await res.blob();
             const url = window.URL.createObjectURL(blob);
             window.open(url, '_blank', 'noopener');
@@ -134,13 +235,71 @@ const PrintOperatorPage = () => {
             : `/api/jobs/${jobId}/documents/${typeof doc === 'object' ? doc.id : doc}/file`;
         try {
             const res = await fetch(url, { headers: authHeaders() });
-            if (!res.ok) return;
+            // A silent return here is how a 403 or a 429 became "the button does
+            // nothing" — the operator had no way to tell a permission problem from a
+            // missing file from a dead click. Say which it is.
+            if (!res.ok) {
+                const detail = await res.json().catch(() => ({}));
+                await dialog.alert(res.status === 429
+                    ? 'Too many requests just now. Wait a moment and open it again.'
+                    : detail.error || `Could not open the document (error ${res.status}).`,
+                    { title: 'Cannot open document', variant: 'error' });
+                return;
+            }
             const blob = await res.blob();
-            const url = window.URL.createObjectURL(blob);
-            window.open(url, '_blank', 'noopener');
-            setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+            const objectUrl = window.URL.createObjectURL(blob);
+            const opened = window.open(objectUrl, '_blank', 'noopener');
+            // A blocked pop-up is indistinguishable from a broken button otherwise.
+            if (!opened) await dialog.alert('Your browser blocked the PDF window. Allow pop-ups for this site, then try again.',
+                { title: 'Pop-up blocked', variant: 'warning' });
+            setTimeout(() => window.URL.revokeObjectURL(objectUrl), 60000);
         } catch (e) {
             console.warn('open failed', e);
+            await dialog.alert('Could not open the document. Check your connection and try again.',
+                { title: 'Cannot open document', variant: 'error' });
+        }
+    };
+
+    // How many sets ran before the sample went out. Asked rather than assumed: an
+    // operator may print two or three for a multi-part document, and the remainder is
+    // computed from this so the two numbers cannot disagree.
+    const sendSample = async (job) => {
+        const ordered = Number(job.copies_ordered) || 0;
+        const answer = await dialog.prompt(
+            'How many sets have you printed and are handing over for approval?\n\n'
+            + (ordered ? `${ordered} set(s) were ordered — enter fewer than that. ` : '')
+            + 'The rest of the run is held until the requestor approves it.',
+            { title: 'Send sample for approval', defaultValue: '1' });
+        if (answer == null) return;
+        const size = parseInt(String(answer).trim(), 10);
+        if (!Number.isFinite(size) || size < 1) {
+            await dialog.alert('Enter how many sets you printed.', { title: 'Error', variant: 'error' });
+            return;
+        }
+        // Caught here as well as on the server, so the operator is told what the
+        // ceiling is instead of being refused after the fact.
+        if (ordered && size >= ordered) {
+            await dialog.alert(
+                `Only ${ordered} set(s) were ordered. Enter fewer than ${ordered} for a sample, `
+                + 'or use Complete Printing if the whole run is finished.',
+                { title: 'That is the whole order', variant: 'warning' });
+            return;
+        }
+        setBusy(true);
+        try {
+            const res = await fetch(`/api/jobs/${job.id}/sample-sent`, {
+                method: 'POST',
+                headers: authHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ sample_size: size }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not send the sample');
+            await dialog.alert(data.message, { title: 'Sample sent', variant: 'success' });
+            await fetchJobs();
+        } catch (e) {
+            await dialog.alert(e.message, { title: 'Error', variant: 'error' });
+        } finally {
+            setBusy(false);
         }
     };
 
@@ -154,8 +313,43 @@ const PrintOperatorPage = () => {
                 return (
                     <>
                         <button className="btn btn-sm btn-outline" disabled={busy} onClick={() => act(`/api/jobs/${job.id}/pause`)}>Pause</button>
-                        <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act(`/api/jobs/${job.id}/complete-printing`, 'Printing marked complete.')}>Complete Printing</button>
+                        {/* Available on any job with more than one copy: the operator at
+                            the machine is best placed to judge that a long colour run is
+                            worth checking first. `sample_required` means the requestor
+                            INSISTED — then completing is blocked until one is approved.
+
+                            A single-copy job is hidden rather than shown-and-refused:
+                            one copy IS the delivery, so there is no remainder to hold
+                            back and the button could only ever produce an error. */}
+                        {job.copies_ordered > 1 && (
+                            <button className="btn btn-sm btn-outline" disabled={busy}
+                                    onClick={() => sendSample(job)}
+                                    title={`Print some of the ${job.copies_ordered} sets, hand one to the requestor, and hold the rest until they approve it`}>
+                                Send Sample for Approval
+                            </button>
+                        )}
+                        {job.sample_required ? (
+                            <span className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                sample approval required
+                            </span>
+                        ) : (
+                            <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => act(`/api/jobs/${job.id}/complete-printing`, 'Printing marked complete.')}>Complete Printing</button>
+                        )}
                     </>
+                );
+            case 'sample_review':
+                // The operator waits: only the requestor can release the rest of the run.
+                return (
+                    <span className="text-muted" style={{ fontSize: '0.8rem' }}>
+                        {job.sample_size} set(s) with {job.requestor_name} for approval
+                    </span>
+                );
+            case 'printing_remainder':
+                return (
+                    <button className="btn btn-sm btn-primary" disabled={busy}
+                            onClick={() => act(`/api/jobs/${job.id}/complete-printing`, 'Printing marked complete.')}>
+                        Complete Printing
+                    </button>
                 );
             case 'paused':
                 return (
@@ -280,11 +474,18 @@ const PrintOperatorPage = () => {
                                                         {!details[job.id] ? (
                                                             <div className="text-muted" style={{ padding: '0.5rem' }}>Loading…</div>
                                                         ) : (
+                                                          <>
+                                                            {/* What the requestor actually asked for. The queue row can
+                                                                only carry job number, requestor and status, so everything
+                                                                that decides HOW to print — classification, deadline, who
+                                                                collects it, the special instructions — was invisible even
+                                                                though /assigned already returns it. */}
+                                                            <RequestDetails job={job} />
                                                             <table className="table" style={{ margin: 0 }}>
                                                                 <thead>
                                                                     <tr>
                                                                         <th>Document</th><th>Qty</th><th>Pages</th><th>Side</th><th>Size/GSM</th>
-                                                                        <th>Colour</th><th>Binding</th><th>Extras</th><th>PDF</th>
+                                                                        <th>Colour</th><th>Binding</th><th>Extras</th><th>Changed</th><th>PDF</th>
                                                                         {canFinish && <th>Finishing Done</th>}
                                                                     </tr>
                                                                 </thead>
@@ -300,6 +501,18 @@ const PrintOperatorPage = () => {
                                                                             <td>{d.binding_type || '-'}</td>
                                                                             <td style={{ fontSize: '0.78rem', color: 'var(--text-body)' }}>
                                                                                 {[d.soft_lamination && 'Lamination', d.separators && 'Separators', d.hole_punch && 'Hole Punch', d.cover_page && `Cover: ${d.cover_page}`].filter(Boolean).join(', ') || '-'}
+                                                                            </td>
+                                                                            {/* A replaced file says which pages moved, so a three-page
+                                                                                correction is not reprinted as a whole document. */}
+                                                                            <td style={{ fontSize: '0.78rem', maxWidth: '220px' }}>
+                                                                                {d.replace_reason ? (
+                                                                                    <>
+                                                                                        <div style={{ fontWeight: 700, color: '#B45309' }}>
+                                                                                            {d.replaced_pages ? `Pages ${d.replaced_pages}` : 'Whole document'}
+                                                                                        </div>
+                                                                                        <div style={{ color: 'var(--text-body)' }}>{d.replace_reason}</div>
+                                                                                    </>
+                                                                                ) : <span className="text-muted">—</span>}
                                                                             </td>
                                                                             <td>
                                                                                 <button className={`btn btn-sm ${d.superseded ? 'btn-primary' : 'btn-outline'}`}
@@ -324,16 +537,9 @@ const PrintOperatorPage = () => {
                                                                     ))}
                                                                 </tbody>
                                                             </table>
+                                                          </>
                                                         )}
 
-                                                        {/* The spec above is what the requestor asked for. What
-                                                            actually ran is decided at the machine, so the costing
-                                                            is corrected here by the operator who printed it. */}
-                                                        <CostEditor
-                                                            jobId={job.id}
-                                                            authHeaders={authHeaders}
-                                                            canEdit
-                                                        />
                                                     </td>
                                                 </tr>
                                             )}

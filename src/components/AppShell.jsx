@@ -22,11 +22,13 @@ const pageTitleMap = {
   '/create-voucher': 'Create Request',
   '/voucher-history': 'Claim History',
   '/job-creation': 'Create Printing Job',
+  '/job-edit': 'Edit Printing Request',
   '/job-history': 'My Printing Jobs',
   '/print-coordinator': 'Printing Coordinator',
   '/print-operator': 'Printer Operator',
   '/print-cost': 'Printing Cost',
   '/print-reports': 'Printing Reports',
+  '/print-history': 'Job History',
   '/print-logs': 'Printing Activity Log',
   '/track-claims': 'Track Claims',
   '/assets': 'Asset Tracker',
@@ -51,6 +53,8 @@ const resolvePageTitle = (pathname) => {
   if (!ENABLE_FEEDBACK_MODULE && (pathname === '/feedback' || pathname === '/admin-feedback')) return 'Dashboard';
   if (pageTitleMap[pathname]) return pageTitleMap[pathname];
   if (pathname.startsWith('/letters/incoming/')) return 'Letter Detail';
+  // /job-edit/:jobId carries an id, so the exact-match table above never hits it.
+  if (pathname.startsWith('/job-edit/')) return 'Edit Printing Request';
   return 'InFloAI';
 };
 

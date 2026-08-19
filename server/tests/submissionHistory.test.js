@@ -86,12 +86,24 @@ const submit = (token, jobId) =>
 const submissions = (token, jobId) =>
   request(app).get(`/api/jobs/${jobId}/submissions`).set('Authorization', `Bearer ${token}`);
 
+// Files this suite uploaded. Replacing a PDF leaves the SUPERSEDED file on disk while
+// the row moves on to the new one, so deleting only the current pdf_path orphans one
+// file per replacement.
+const uploaded = new Set();
+const trackUploads = (jobId) => {
+  for (const d of db.prepare('SELECT pdf_path FROM print_job_documents WHERE job_id = ?').all(jobId)) {
+    if (d.pdf_path) uploaded.add(d.pdf_path);
+  }
+};
+
 const cleanup = (jobIds, userIds) => {
   jobIds.forEach((id) => {
-    db.prepare('SELECT pdf_path FROM print_job_documents WHERE job_id = ?').all(id).forEach((d) => {
-      const f = path.join(uploadDir, d.pdf_path || '');
-      if (d.pdf_path && fs.existsSync(f)) fs.unlinkSync(f);
-    });
+    trackUploads(id);
+    for (const name of uploaded) {
+      const f = path.join(uploadDir, name);
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    }
+    uploaded.clear();
     db.prepare('DELETE FROM print_job_submissions WHERE job_id = ?').run(id);
     db.prepare('DELETE FROM print_job_documents WHERE job_id = ?').run(id);
     db.prepare("DELETE FROM audit_logs WHERE entity_type='print_job' AND entity_id = ?").run(id);
@@ -292,10 +304,17 @@ test('a coordinator can read the history of a job they verify', async () => {
 // The correction path. Before this existed the only option was Delete + Add, which
 // left a recalled job carrying both the old and the corrected file.
 
-const replacePdf = (token, jobId, docId, marker) =>
-  request(app).put(`/api/jobs/${jobId}/documents/${docId}/file`)
+// A replacement now has to say what changed — see documentReplace.test.js. These tests
+// are about document identity and the resubmit diff, so they send a stock description.
+const replacePdf = async (token, jobId, docId, marker) => {
+  trackUploads(jobId);   // remember the file about to be superseded
+  const res = await request(app).put(`/api/jobs/${jobId}/documents/${docId}/file`)
     .set('Authorization', `Bearer ${token}`)
+    .field('reason', `Corrected file (${marker})`)
     .attach('pdf', pdf(marker), `${marker}.pdf`);
+  trackUploads(jobId);   // and the one that replaced it
+  return res;
+};
 
 test('replacing a PDF keeps one document, not two', async () => {
   const user = makeUser('req');

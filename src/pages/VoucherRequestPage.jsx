@@ -454,7 +454,11 @@ const VoucherRequestPage = () => {
                 // grossAmount = total with tax (Invoice Total), basicAmount = without tax
                 grossAmount: data.amount || prev.grossAmount,
                 basicAmount: data.basicAmount || prev.basicAmount,
-                poNumber: data.poNumber || prev.poNumber,
+                // NEVER `data.poNumber || prev.poNumber`: the PO decides which budget this
+                // claim consumes, and a number read off an invoice image is a guess. If
+                // the user has chosen one, that choice stands — extraction only fills a
+                // blank, and only when the guess matches a PO that actually exists.
+                poNumber: prev.poNumber || (poLookup[normalizePoNumber(data.poNumber)] ? data.poNumber : prev.poNumber),
                 // Remark is intentionally NOT auto-filled — user must write it manually
             }));
 

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { DEPARTMENT_CODES } from '../constants/departments';
 import '../voucher-styles.css';
 
@@ -71,7 +71,11 @@ const JobCreationPage = () => {
     const dialog = useDialog();
     const navigate = useNavigate();
     const location = useLocation();
-    const resumeJobId = location.state?.jobId || null;
+    // The URL is the source of truth on /job-edit/:jobId — router state is lost on a
+    // refresh, which would otherwise drop the user into an empty "create" form on a page
+    // whose address says they are editing.
+    const { jobId: jobIdParam } = useParams();
+    const resumeJobId = jobIdParam || location.state?.jobId || null;
     // Cloning fills the form from a past request but creates nothing until step 1 is
     // saved, so it stays on step 1 with no jobId — unlike resume, which is editing a
     // row that already exists.
@@ -81,6 +85,12 @@ const JobCreationPage = () => {
     const [step, setStep] = useState(1);
     const [jobId, setJobId] = useState(null);
     const [requestId, setRequestId] = useState(null);
+    // The status the job was reopened in. Null while creating. A returned or recalled
+    // job is being CORRECTED, not created, and the page has to say so — presenting a
+    // correction as "Create Printing Job · Step 1 of 2" reads like it is about to raise
+    // a second request.
+    const [editingStatus, setEditingStatus] = useState(null);
+    const isCorrection = editingStatus === 'returned' || editingStatus === 'recalled';
     const [saving, setSaving] = useState(false);
     const [submitting, setSubmitting] = useState(false);
 
@@ -188,6 +198,7 @@ const JobCreationPage = () => {
         pre_printing_checklist: '',
         purpose: '',
         printing_form_available: '',
+        sample_required: false,
         remarks: '',
         location_id: user?.location_id ? String(user.location_id) : '',
     });
@@ -248,10 +259,18 @@ const JobCreationPage = () => {
                     pre_printing_checklist: data.pre_printing_checklist || '',
                     purpose: data.purpose || '',
                     printing_form_available: data.printing_form_available || '',
+                    sample_required: !!data.sample_required,
                     remarks: data.remarks || '',
                     location_id: data.location_id ? String(data.location_id) : '',
                 });
                 setDocuments(data.documents || []);
+                setEditingStatus(data.status || null);
+
+                // Reopening a job always lands on Documents. That is what a correction
+                // is in practice — replacing a file or noting what changed — and the
+                // request details are one click away on the stepper or via
+                // "Edit Request Info". Landing on step 1 put a form nobody needed to
+                // touch in front of the work they came to do.
                 setStep(2);
             } catch (e) {
                 console.warn('resume job failed', e);
@@ -294,6 +313,7 @@ const JobCreationPage = () => {
                     pre_printing_checklist: form.pre_printing_checklist || '',
                     purpose: form.purpose || '',
                     printing_form_available: form.printing_form_available || '',
+                    sample_required: form.sample_required ? 1 : 0,
                     remarks: form.remarks || '',
                     location_id: form.location_id ? String(form.location_id) : '',
                 }));
@@ -524,20 +544,68 @@ const JobCreationPage = () => {
 
     // Swap the PDF on an already-saved document, keeping its name and specs. This is
     // the correction path: replace the file rather than adding a second document.
-    const replaceSavedPdf = async (doc, file) => {
+    // Replacing a file is not just a swap — the operator needs to know WHAT changed, or
+    // they reprint the whole document when three pages moved. Picking the file opens a
+    // short form; the upload only happens once that is filled in.
+    const [replaceFor, setReplaceFor] = useState(null);   // { doc, file }
+    const [replaceForm, setReplaceForm] = useState({ pages: '', reason: '' });
+    const [replaceBusy, setReplaceBusy] = useState(false);
+
+    const startReplace = (doc, file) => {
         if (!file) return;
-        const fd = new FormData();
-        fd.append('pdf', file);
+        setReplaceForm({ pages: '', reason: '' });
+        setReplaceFor({ doc, file });
+    };
+
+    // Same form, no new file: the spec changed, or the requestor wants the coordinator
+    // to know what they fixed. Opens pre-filled so an existing note can be edited
+    // rather than retyped.
+    const startRemark = (doc) => {
+        setReplaceForm({ pages: doc.replaced_pages || '', reason: doc.replace_reason || '' });
+        setReplaceFor({ doc, file: null });
+    };
+
+    const submitReplace = async () => {
+        if (!replaceFor) return;
+        const reason = String(replaceForm.reason || '').trim();
+        if (!reason) {
+            await dialog.alert('Describe what changed in the replacement file.',
+                { title: 'Description required', variant: 'warning' });
+            return;
+        }
+        setReplaceBusy(true);
+        const pages = String(replaceForm.pages || '').trim();
         try {
-            const res = await fetch(`/api/jobs/${jobId}/documents/${doc.id}/file`, {
-                method: 'PUT', headers: authHeaders(), body: fd,
-            });
+            let res;
+            if (replaceFor.file) {
+                const fd = new FormData();
+                fd.append('pdf', replaceFor.file);
+                fd.append('reason', reason);
+                // Optional: a full rewrite has no meaningful page subset.
+                if (pages) fd.append('replaced_pages', pages);
+                res = await fetch(`/api/jobs/${jobId}/documents/${replaceFor.doc.id}/file`, {
+                    method: 'PUT', headers: authHeaders(), body: fd,
+                });
+            } else {
+                // A note on its own — JSON, since there is no file to upload.
+                res = await fetch(`/api/jobs/${jobId}/documents/${replaceFor.doc.id}/remark`, {
+                    method: 'PUT',
+                    headers: authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ reason, replaced_pages: pages || undefined }),
+                });
+            }
             const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Could not replace the PDF');
+            if (!res.ok) throw new Error(data.error || 'Could not save the change');
             await loadDocuments(jobId);
-            await dialog.alert(data.message, { title: 'PDF replaced', variant: 'success' });
+            const wasFile = !!replaceFor.file;
+            setReplaceFor(null);
+            await dialog.alert(data.message, {
+                title: wasFile ? 'PDF replaced' : 'Remark saved', variant: 'success',
+            });
         } catch (e) {
             await dialog.alert(e.message, { title: 'Error', variant: 'error' });
+        } finally {
+            setReplaceBusy(false);
         }
     };
 
@@ -616,9 +684,13 @@ const JobCreationPage = () => {
             <div className="fade-in">
                 <div className="page-header">
                     <div>
-                        <h1 className="page-title">Create Printing Job</h1>
+                        <h1 className="page-title">
+                            {isCorrection ? 'Edit Printing Request' : 'Create Printing Job'}
+                        </h1>
                         <p className="page-subtitle">
-                            {requestId ? `Request ${requestId}` : 'Raise a new printing request'}
+                            {isCorrection
+                                ? `${requestId} · correcting a ${editingStatus === 'returned' ? 'returned' : 'recalled'} request`
+                                : requestId ? `Request ${requestId}` : 'Raise a new printing request'}
                             {' · '}Step {step} of 2
                         </p>
                     </div>
@@ -779,6 +851,27 @@ const JobCreationPage = () => {
                                         {YES_NO.map((v) => <option key={v} value={v}>{v}</option>)}
                                     </select>
                                 </div>
+                                {/* Stop the run after one set so the requestor can check the
+                                    physical copy before the rest is printed. Opt-in per job:
+                                    a 2-copy print does not need an approval wait, and forcing
+                                    one on every job would just be ignored. */}
+                                <div className="input-group" style={{ gridColumn: '1 / -1' }}>
+                                    <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', cursor: 'pointer' }}>
+                                        <input type="checkbox" name="sample_required" style={{ marginTop: '0.25rem' }}
+                                               checked={!!form1.sample_required}
+                                               onChange={(e) => setForm1({ ...form1, sample_required: e.target.checked })} />
+                                        <span>
+                                            <span style={{ fontWeight: 600, color: 'var(--text-strong)' }}>
+                                                Approve a sample set before the full print
+                                            </span>
+                                            <span className="text-muted" style={{ display: 'block', fontSize: '0.78rem' }}>
+                                                The operator prints one set and hands it to you. The rest is
+                                                printed only after you approve it — worth it on long or
+                                                colour runs, where a mistake wastes the whole job.
+                                            </span>
+                                        </span>
+                                    </label>
+                                </div>
                                 <div className="input-group" style={{ gridColumn: '1 / -1' }}>
                                     <label className="input-label">
                                         DRP Remarks {form1.vl_review === 'Not Cleared' && <span style={{ color: '#DC2626' }}>*</span>}
@@ -819,7 +912,7 @@ const JobCreationPage = () => {
                                 <div className="table-container">
                                     <table className="table">
                                         <thead>
-                                            <tr><th>Document</th><th>Qty</th><th>Size / GSM</th><th>Colour</th><th>Binding</th><th style={{ textAlign: 'center' }}>Action</th></tr>
+                                            <tr><th>Document</th><th>Qty</th><th>Size / GSM</th><th>Colour</th><th>Binding</th><th>Last change</th><th style={{ textAlign: 'center' }}>Action</th></tr>
                                         </thead>
                                         <tbody>
                                             {documents.map((d) => (
@@ -829,14 +922,36 @@ const JobCreationPage = () => {
                                                     <td>{[d.paper_size, d.paper_gsm].filter(Boolean).join(' / ') || '-'}</td>
                                                     <td>{d.color_mode || '-'}</td>
                                                     <td>{d.binding_type || '-'}</td>
+                                                    <td style={{ fontSize: '0.8rem', maxWidth: '260px' }}>
+                                                        {d.replace_reason ? (
+                                                            <>
+                                                                <div style={{ fontWeight: 600, color: 'var(--text-strong)' }}>
+                                                                    {d.replaced_pages
+                                                                        ? `Pages ${d.replaced_pages}`
+                                                                        : 'Whole document'}
+                                                                    {d.pdf_replace_count > 1 && (
+                                                                        <span className="text-muted" style={{ fontWeight: 400 }}>
+                                                                            {' '}· replaced {d.pdf_replace_count}×
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-muted">{d.replace_reason}</div>
+                                                            </>
+                                                        ) : <span className="text-muted">Original file</span>}
+                                                    </td>
                                                     <td style={{ textAlign: 'center' }}>
                                                         <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                                                             <label className="btn btn-sm btn-primary" style={{ marginBottom: 0, cursor: 'pointer' }}
                                                                    title="Attach a corrected file to this document, keeping its name and settings">
                                                                 Replace PDF
                                                                 <input type="file" accept="application/pdf" style={{ display: 'none' }}
-                                                                       onChange={(ev) => { replaceSavedPdf(d, ev.target.files?.[0]); ev.target.value = ''; }} />
+                                                                       onChange={(ev) => { startReplace(d, ev.target.files?.[0]); ev.target.value = ''; }} />
                                                             </label>
+                                                            <button className="btn btn-sm btn-outline"
+                                                                    title="Note what changed on this document without replacing the file"
+                                                                    onClick={() => startRemark(d)}>
+                                                                {d.replace_reason ? 'Edit Remark' : 'Remark'}
+                                                            </button>
                                                             <button className="btn btn-sm btn-outline" style={{ color: '#DC2626', borderColor: '#FCA5A5' }} onClick={() => deleteSavedDocument(d.id)}>Delete</button>
                                                         </div>
                                                     </td>
@@ -1062,6 +1177,63 @@ const JobCreationPage = () => {
                             </button>
                         </div>
                     </>
+                )}
+
+                {/* Replacing a file asks what changed before it uploads. Without this the
+                    operator sees a new PDF with no idea whether to reprint three pages or
+                    three hundred — the same question the rework flow already answers. */}
+                {replaceFor && (
+                    <div className="app-modal-backdrop" onClick={() => !replaceBusy && setReplaceFor(null)}>
+                        <div className="app-modal app-modal-md" onClick={(e) => e.stopPropagation()}>
+                            <h2 className="app-modal-title">What changed?</h2>
+                            <p className="text-muted" style={{ fontSize: '0.84rem', margin: '0 0 1rem' }}>
+                                {replaceFor.file ? (
+                                    <>
+                                        Replacing the PDF on <strong>{replaceFor.doc.document_name}</strong> with{' '}
+                                        <strong>{replaceFor.file.name}</strong>.
+                                    </>
+                                ) : (
+                                    <>
+                                        Noting a change on <strong>{replaceFor.doc.document_name}</strong>. The
+                                        attached file stays as it is.
+                                    </>
+                                )}
+                            </p>
+
+                            <div className="input-group" style={{ marginBottom: '0.9rem' }}>
+                                <label className="input-label" htmlFor="rp-pages">
+                                    Pages changed <span className="text-muted">(optional)</span>
+                                </label>
+                                <input id="rp-pages" className="input-field" value={replaceForm.pages}
+                                       placeholder="e.g. 12, or 5, 8, 30-36"
+                                       onChange={(e) => setReplaceForm({ ...replaceForm, pages: e.target.value })} />
+                                <small className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                    {replaceFor.file
+                                        ? 'Leave blank if the whole document was rewritten.'
+                                        : 'Leave blank if the change is not about particular pages.'}
+                                </small>
+                            </div>
+
+                            <div className="input-group">
+                                <label className="input-label" htmlFor="rp-reason">What was corrected? *</label>
+                                <textarea id="rp-reason" className="input-field" rows={3}
+                                          value={replaceForm.reason}
+                                          placeholder="e.g. Updated the revision table and fixed the figure on page 8"
+                                          onChange={(e) => setReplaceForm({ ...replaceForm, reason: e.target.value })} />
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                                <button className="btn btn-outline" disabled={replaceBusy}
+                                        onClick={() => setReplaceFor(null)}>Cancel</button>
+                                <button className="btn btn-primary" disabled={replaceBusy}
+                                        onClick={submitReplace}>
+                                    {replaceBusy
+                                        ? 'Saving…'
+                                        : replaceFor.file ? 'Replace PDF' : 'Save Remark'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 )}
             </div>
         </div>

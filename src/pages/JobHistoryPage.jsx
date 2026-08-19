@@ -24,6 +24,8 @@ const STATUS_BADGE = {
     rework_requested: { cls: 'bg-orange-100 text-orange-800', label: 'Rework Pending' },
     rework_printing: { cls: 'bg-purple-100 text-purple-800', label: 'Rework Printing' },
     dispatched: { cls: 'bg-purple-100 text-purple-800', label: 'In Transit' },
+    sample_review: { cls: 'bg-amber-100 text-amber-800', label: 'Approve sample' },
+    printing_remainder: { cls: 'bg-purple-100 text-purple-800', label: 'Printing remainder' },
     completed: { cls: 'bg-green-100 text-green-800', label: 'Completed' },
     cancelled: { cls: 'bg-slate-100 text-slate-500', label: 'Cancelled' },
 };
@@ -155,6 +157,43 @@ const JobHistoryPage = () => {
             await dialog.alert(e.message, { title: 'Error', variant: 'error' });
         } finally {
             setReworkBusy(false);
+        }
+    };
+
+    // The sample is a physical copy: the requestor checks the paper, colour and binding
+    // in their hand, then releases the rest of the run or holds it. A rejection routes
+    // into the existing rework flow rather than a second correction mechanism.
+    const sampleVerdict = async (job) => {
+        const approve = await dialog.confirm(
+            `${job.sample_size || 1} set(s) of ${job.job_number || job.request_id} have been printed for you to check.\n\n`
+            + 'Approve to release the rest of the run, or choose Report corrections if something is wrong.',
+            { title: 'Sample approval', confirmLabel: 'Approve', cancelLabel: 'Report corrections' });
+
+        // confirm() resolves false for BOTH "Report corrections" and a dismissed
+        // dialog, so the rejection path asks for a reason and treats an empty one as
+        // "changed my mind" rather than silently holding the job.
+        let notes = null;
+        if (!approve) {
+            notes = await dialog.prompt('What is wrong with the sample?',
+                { title: 'Report corrections', multiline: true });
+            if (notes == null || !String(notes).trim()) return;
+        }
+
+        try {
+            const res = await fetch(`/api/jobs/${job.id}/sample-verdict`, {
+                method: 'POST',
+                headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+                body: JSON.stringify({ approved: approve, notes: notes || undefined }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Could not record your verdict');
+            await dialog.alert(data.message, {
+                title: approve ? 'Sample approved' : 'Corrections reported',
+                variant: approve ? 'success' : 'warning',
+            });
+            await fetchJobs();
+        } catch (e) {
+            await dialog.alert(e.message, { title: 'Error', variant: 'error' });
         }
     };
 
@@ -502,9 +541,22 @@ const JobHistoryPage = () => {
                                                             {isDraftLike && (
                                                                 <button
                                                                     className="btn btn-sm btn-primary"
-                                                                    onClick={() => navigate('/job-creation', { state: { jobId: job.id } })}
+                                                                    onClick={() => navigate(
+                                                                        job.status === 'draft'
+                                                                            ? '/job-creation'
+                                                                            : `/job-edit/${job.id}`,
+                                                                        { state: { jobId: job.id } })}
                                                                 >
                                                                     {job.status === 'draft' ? 'Continue' : 'Edit & Resubmit'}
+                                                                </button>
+                                                            )}
+                                                            {job.status === 'sample_review' && (
+                                                                <button
+                                                                    className="btn btn-sm btn-primary"
+                                                                    onClick={() => sampleVerdict(job)}
+                                                                    title="Check the printed sample, then release or hold the rest of the run"
+                                                                >
+                                                                    Review sample
                                                                 </button>
                                                             )}
                                                             {job.status === 'awaiting_receipt' && (

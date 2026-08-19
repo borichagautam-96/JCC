@@ -398,6 +398,71 @@ const emailTemplates = {
             ${printPortalLink()}
         `)
     }),
+    // The sample step HOLDS a press. Every other stage of this workflow emails the
+    // requestor, and this is the one where waiting costs machine time — an in-app
+    // notification alone assumes they happen to be logged in and looking at the bell.
+    // Printing finished. The requestor has been waiting on this and the coordinator has
+    // to arrange finishing and handover, so both are told rather than left to notice a
+    // status change on a page they may not have open.
+    printPrintingCompleted: (pj) => ({
+        subject: `Printing completed — ${pj.jobNumber}`,
+        html: emailWrapper(`
+            <p>Dear <strong>${pj.recipientName || 'there'}</strong>,</p>
+            <p>Printing of <strong>${pj.jobNumber}</strong> is complete${pj.operatorName ? ` (printed by ${pj.operatorName})` : ''}.</p>
+            <p>${pj.sampleApproved
+                ? 'The sample set was approved before the remainder was run.'
+                : 'The job is now being prepared for collection.'}</p>
+            ${printDetailsTable(pj)}
+            ${printPortalLink()}
+        `)
+    }),
+    printSampleReady: (pj) => ({
+        subject: `Action needed: approve the sample set — ${pj.jobNumber}`,
+        html: emailWrapper(`
+            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
+            <p>The printing team has run <strong>${pj.sampleSize || 1} set(s)</strong> of
+               <strong>${pj.jobNumber}</strong> and is holding the rest of the job until you
+               have checked it.</p>
+            <p style="background:#FEF3C7;border-left:4px solid #D97706;padding:10px 14px;margin:14px 0;">
+               <strong>${pj.remaining != null ? `${pj.remaining} set(s) are still to print.` : 'The remainder is on hold.'}</strong>
+               Collect the sample from the printing department, check the paper, colour and
+               binding, then approve it in the portal so the run can finish.
+            </p>
+            <p>If something is wrong, choose <strong>Report corrections</strong> instead and say
+               what needs changing — nothing further will be printed.</p>
+            ${printDetailsTable(pj)}
+            ${printPortalLink()}
+        `)
+    }),
+    // The operator has been waiting on this — they cannot finish the job without it.
+    printSampleApproved: (pj) => ({
+        subject: `Sample approved — print the remaining ${pj.remaining != null ? pj.remaining : ''} set(s) of ${pj.jobNumber}`.replace(/\s+/g, ' '),
+        html: emailWrapper(`
+            <p>Dear <strong>${pj.operatorName || 'Operator'}</strong>,</p>
+            <p><strong>${pj.approvedByName || 'The requestor'}</strong> has approved the sample set for
+               <strong>${pj.jobNumber}</strong>.</p>
+            <p style="background:#DCFCE7;border-left:4px solid #16A34A;padding:10px 14px;margin:14px 0;">
+               <strong>${pj.remaining != null ? `Print the remaining ${pj.remaining} set(s).` : 'Print the remainder of the job.'}</strong>
+            </p>
+            ${printDetailsTable(pj)}
+            ${printPortalLink()}
+        `)
+    }),
+    // Stopping the press is the point: the operator must not print the remainder.
+    printSampleRejected: (pj) => ({
+        subject: `Sample rejected — hold ${pj.jobNumber}`,
+        html: emailWrapper(`
+            <p>Dear <strong>${pj.operatorName || 'Operator'}</strong>,</p>
+            <p><strong>${pj.approvedByName || 'The requestor'}</strong> has reported corrections on the
+               sample set for <strong>${pj.jobNumber}</strong>.</p>
+            <p style="background:#FEE2E2;border-left:4px solid #DC2626;padding:10px 14px;margin:14px 0;">
+               <strong>Do not print the remainder.</strong><br>${pj.sampleNotes || ''}
+            </p>
+            <p>The requestor will send a revised document through the rework process.</p>
+            ${printDetailsTable(pj)}
+            ${printPortalLink()}
+        `)
+    }),
     printReworkAssigned: (pj) => ({
         subject: `Rework ${pj.reworkId} assigned — ${pj.jobNumber} V${pj.versionNo}`,
         html: emailWrapper(`
@@ -655,6 +720,10 @@ export const notifyPrintJobAwaitingReceipt = (pj, requestorEmail) => sendToMany(
 
 export const notifyPrintJobReceiptConfirmed = (pj, recipients) => sendToMany(recipients, emailTemplates.printJobReceiptConfirmed, pj, 'printJobReceiptConfirmed');
 export const notifyPrintProofReleased = (pj, requestorEmail) => sendToMany(requestorEmail, emailTemplates.printProofReleased, pj, 'printProofReleased');
+export const notifyPrintPrintingCompleted = (pj, recipients) => sendToMany(recipients, emailTemplates.printPrintingCompleted, pj, 'printPrintingCompleted');
+export const notifyPrintSampleReady = (pj, requestorEmail) => sendToMany(requestorEmail, emailTemplates.printSampleReady, pj, 'printSampleReady');
+export const notifyPrintSampleApproved = (pj, operatorEmail) => sendToMany(operatorEmail, emailTemplates.printSampleApproved, pj, 'printSampleApproved');
+export const notifyPrintSampleRejected = (pj, recipients) => sendToMany(recipients, emailTemplates.printSampleRejected, pj, 'printSampleRejected');
 export const notifyPrintReworkAssigned = (pj, operatorEmail) => sendToMany(operatorEmail, emailTemplates.printReworkAssigned, pj, 'printReworkAssigned');
 export const notifyPrintReworkCompleted = (pj, recipients) => sendToMany(recipients, emailTemplates.printReworkCompleted, pj, 'printReworkCompleted');
 export const notifyPrintReworkRequested = (pj, recipients) => sendToMany(recipients, emailTemplates.printReworkRequested, pj, 'printReworkRequested');

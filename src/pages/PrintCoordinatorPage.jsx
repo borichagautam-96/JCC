@@ -249,8 +249,10 @@ const PrintCoordinatorPage = () => {
                     {/* Recipient + key request details */}
                     {info && (
                         <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.9rem' }}>
-                            <div style={{ flex: '1 1 260px', background: '#EFF6FF', border: '1px solid #DBEAFE', borderRadius: '8px', padding: '0.65rem 0.85rem' }}>
-                                <div style={{ fontWeight: 700, color: '#1E3A5F', fontSize: '0.82rem', marginBottom: '0.3rem' }}>Recipient Details</div>
+                            <div style={{ flex: '1 1 260px', background: 'var(--info-panel-bg, rgba(14,165,233,0.10))',
+                                          border: '1px solid var(--info-panel-border, rgba(14,165,233,0.30))',
+                                          borderRadius: '8px', padding: '0.65rem 0.85rem' }}>
+                                <div style={{ fontWeight: 700, color: 'var(--text-strong)', fontSize: '0.82rem', marginBottom: '0.3rem' }}>Recipient Details</div>
                                 {(info.recipient_name || info.recipient_contact || info.recipient_address) ? (
                                     <>
                                         <div style={{ fontSize: '0.85rem', color: 'var(--text-strong)', fontWeight: 600 }}>{info.recipient_name || '-'}{info.recipient_contact ? ` · ${info.recipient_contact}` : ''}</div>

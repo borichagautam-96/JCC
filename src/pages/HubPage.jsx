@@ -14,10 +14,14 @@ const HubPage = () => {
     const isCoord = Number(user?.is_printer_coordinator) === 1;
     const isOp = Number(user?.is_printer_operator) === 1;
     const canRequest = ['initiator', 'user', 'admin'].includes(user?.role);
-    const canPrint = canRequest || isCoord || isOp;
+    // A manager or final approver may raise printing work like anyone else, and the
+    // server already lets them see every job (canViewJob in server/routes/jobs.js).
+    // Only the frontend was hiding the module from them.
+    const isOversight = ['manager', 'final_approver'].includes(user?.role);
+    const canPrint = canRequest || isCoord || isOp || isOversight;
     // Land each person on their natural printing home.
     const printingLanding =
-        canRequest ? '/job-history'
+        canRequest || isOversight ? '/job-history'
             : isCoord ? '/print-coordinator'
                 : isOp ? '/print-operator'
                     : '/job-history';

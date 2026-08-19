@@ -1386,6 +1386,33 @@ const initDatabase = () => {
   // Rush/priority flag (1 = rush → jumps the queue).
   try { db.exec('ALTER TABLE print_jobs ADD COLUMN priority INTEGER DEFAULT 0'); } catch (_) { /* exists */ }
 
+  // Sample-set approval: print ONE set, get it approved, then print the rest.
+  //
+  // The existing proof flow releases a copy only after the whole run is printed, which
+  // is too late to save anything — approving a sample of 100 already-printed copies
+  // prevents no waste. These columns support stopping mid-print instead.
+  //
+  // sample_required is set when the request is raised, so a job that does not need it
+  // (a 2-copy print) is never held up. sample_size is what the operator actually ran,
+  // so the remainder is computed rather than typed twice and cannot drift.
+  //
+  // sample_verdict_by records who really decided. A coordinator may record a verdict
+  // for a requestor who approved at the counter, and that is audited as "on behalf of"
+  // rather than silently attributed to the coordinator.
+  const printJobSampleColumns = [
+    'sample_required INTEGER DEFAULT 0',
+    'sample_size INTEGER',
+    'sample_sent_at DATETIME',
+    'sample_verdict_at DATETIME',
+    'sample_verdict_by INTEGER',
+    'sample_verdict_by_name TEXT',
+    'sample_recorded_by INTEGER',
+    'sample_notes TEXT',
+  ];
+  printJobSampleColumns.forEach((col) => {
+    try { db.exec(`ALTER TABLE print_jobs ADD COLUMN ${col}`); } catch (_) { /* exists */ }
+  });
+
   // Dispatch / courier tracking (optional stage after Ready for Collection).
   const printJobDispatchColumns = [
     'courier_name TEXT',
@@ -1433,6 +1460,23 @@ const initDatabase = () => {
   // { code, size, gsm, colour, variant, quantity }; the dimensions are stored rather
   // than a rate-line id so a superseded card never strands a saved document.
   try { db.exec('ALTER TABLE print_job_documents ADD COLUMN extra_services TEXT'); } catch (_) { /* exists */ }
+
+  // Why a pre-submission PDF was replaced, and which pages changed.
+  //
+  // Replacing a file on a draft used to record only that it happened. The operator then
+  // reprints the whole document because nothing says three pages moved — which is the
+  // same information the rework flow captures AFTER printing (print_job_reworks
+  // .modified_pages / .change_description). Capturing it before submission too means
+  // the coordinator and operator see the reason at verification rather than inferring
+  // it, and the two paths describe a change the same way.
+  //
+  // replaced_pages holds the canonical page notation ("5, 8, 30-36"); the _norm form is
+  // the fully expanded list so a query never has to re-parse ranges.
+  for (const col of ['replaced_pages TEXT', 'replaced_pages_norm TEXT',
+                     'replaced_page_count INTEGER', 'replace_reason TEXT',
+                     'pdf_replaced_at DATETIME', 'pdf_replace_count INTEGER DEFAULT 0']) {
+    try { db.exec(`ALTER TABLE print_job_documents ADD COLUMN ${col}`); } catch (_) { /* exists */ }
+  }
 
   // A cost line records the dimensions it was priced at. The requestor's spec is an
   // estimate — the operator at the machine decides the real A3/A4/colour split — so a
