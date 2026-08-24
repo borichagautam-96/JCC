@@ -862,7 +862,7 @@ const JobCreationPage = () => {
                                                onChange={(e) => setForm1({ ...form1, sample_required: e.target.checked })} />
                                         <span>
                                             <span style={{ fontWeight: 600, color: 'var(--text-strong)' }}>
-                                                Approve a sample set before the full print
+                                                Approve the first printed copy before proceeding with the full print.
                                             </span>
                                             <span className="text-muted" style={{ display: 'block', fontSize: '0.78rem' }}>
                                                 The operator prints one set and hands it to you. The rest is

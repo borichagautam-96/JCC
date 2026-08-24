@@ -269,7 +269,7 @@ const PrintOperatorPage = () => {
             'How many sets have you printed and are handing over for approval?\n\n'
             + (ordered ? `${ordered} set(s) were ordered — enter fewer than that. ` : '')
             + 'The rest of the run is held until the requestor approves it.',
-            { title: 'Send sample for approval', defaultValue: '1' });
+            { title: 'Send First copy for approval', defaultValue: '1' });
         if (answer == null) return;
         const size = parseInt(String(answer).trim(), 10);
         if (!Number.isFinite(size) || size < 1) {
@@ -325,7 +325,7 @@ const PrintOperatorPage = () => {
                             <button className="btn btn-sm btn-outline" disabled={busy}
                                     onClick={() => sendSample(job)}
                                     title={`Print some of the ${job.copies_ordered} sets, hand one to the requestor, and hold the rest until they approve it`}>
-                                Send Sample for Approval
+                                Send First copy for Approval
                             </button>
                         )}
                         {job.sample_required ? (
@@ -428,7 +428,20 @@ const PrintOperatorPage = () => {
                                                                 </span>
                                                                 {reworks[job.id].additional_pages > 0 && (
                                                                     <span style={{ fontSize: '0.82rem', color: 'var(--text-body)' }}>
-                                                                        + {reworks[job.id].additional_pages} new page(s), {reworks[job.id].insert_position}
+                                                                        + {reworks[job.id].additional_pages} new page(s)
+                                                                        {reworks[job.id].insert_position ? `, ${reworks[job.id].insert_position}` : ''}
+                                                                    </span>
+                                                                )}
+                                                                {/* Paper for the REPRINT. Shown only when the requestor chose
+                                                                    one — blank means the document's own stock, and printing
+                                                                    "same as before" as a instruction would be noise. */}
+                                                                {(reworks[job.id].paper_gsm || reworks[job.id].paper_size) && (
+                                                                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--stat-amber)',
+                                                                                   whiteSpace: 'nowrap' }}>
+                                                                        · reprint on {[
+                                                                            reworks[job.id].paper_gsm && `${reworks[job.id].paper_gsm} GSM`,
+                                                                            reworks[job.id].paper_size,
+                                                                        ].filter(Boolean).join(' / ')}
                                                                     </span>
                                                                 )}
                                                             </div>

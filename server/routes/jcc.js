@@ -170,11 +170,22 @@ const findUserByName = (name) => {
 // another claimant's attachment/PDF by guessing the id).
 const canViewVoucher = (req, voucher) => {
   if (!voucher) return false;
-  if (['admin', 'coordinator', 'manager', 'final_approver'].includes(req.user.role)) return true;
+  // Oversight roles only. A MANAGER is not oversight — they see the claims they approve
+  // and their own, matching GET /vouchers. Leaving them here would make the list
+  // filtering cosmetic: the claim would vanish from the list but still be readable by
+  // guessing its id, which is the IDOR this function exists to prevent.
+  if (['admin', 'coordinator'].includes(req.user.role)) return true;
   if (voucher.user_id === req.user.id) return true;
   const name = String(req.user.name || '').trim().toLowerCase();
-  return String(voucher.approver1_name || '').trim().toLowerCase() === name
-    || String(voucher.approver2_name || '').trim().toLowerCase() === name;
+  if (String(voucher.approver1_name || '').trim().toLowerCase() === name
+    || String(voucher.approver2_name || '').trim().toLowerCase() === name) return true;
+  // An out-of-office delegate acts for an approver, so they must be able to read what
+  // they are being asked to approve.
+  const assigned = [voucher.approver1_name, voucher.approver2_name]
+    .map((n) => String(n || '').trim().toLowerCase()).filter(Boolean);
+  return getActiveDelegatorsFor(req.user.id).some(
+    (d) => assigned.includes(String(d.delegator_name || '').trim().toLowerCase())
+  );
 };
 
 const normalizeDuplicateCsvPair = (value) => {
@@ -2356,28 +2367,52 @@ router.get('/vouchers', authenticateToken, (req, res) => {
   try {
     let vouchers;
 
-    // Admin/coordinator/manager can see all vouchers, others only see their own
-    // Admin/coordinator/manager/final_approver can see all vouchers, others only see their own
-    if (req.user.role === 'admin' || req.user.role === 'coordinator' || req.user.role === 'manager' || req.user.role === 'final_approver') {
-      // LEFT JOIN, not JOIN. An inner join drops the voucher entirely when its creator
-      // no longer resolves — a claim would silently disappear from history because of
-      // something done to somebody's account, which is the worst possible failure for a
-      // financial record. Soft-deleting users mostly closed this, but a NULL or dangling
-      // user_id from older data would still do it.
-      vouchers = db.prepare(`
+    // Who sees what.
+    //
+    // Admin and coordinator are oversight roles and see everything. A MANAGER does not:
+    // they see the claims they are the approver on, plus their own. Showing them every
+    // team's claims exposed spend they have no part in approving.
+    //
+    // A manager's own claims are included explicitly rather than relying on the
+    // see-everything branch. That is what kept a promoted user's history visible before,
+    // and it must not depend on a rule that is being narrowed here.
+    //
+    // LEFT JOIN, not JOIN. An inner join drops the voucher entirely when its creator no
+    // longer resolves — a claim would silently disappear from history because of
+    // something done to somebody's account, which is the worst possible failure for a
+    // financial record.
+    const SELECT_VOUCHER = `
         SELECT v.*, COALESCE(u.name, v.claimed_by, 'Unknown user') as user_name
         FROM voucher_requests v
-        LEFT JOIN users u ON v.user_id = u.id
-        ORDER BY v.created_at DESC
-      `).all();
-    } else {
+        LEFT JOIN users u ON v.user_id = u.id`;
+
+    if (req.user.role === 'admin' || req.user.role === 'coordinator') {
+      vouchers = db.prepare(`${SELECT_VOUCHER} ORDER BY v.created_at DESC`).all();
+    } else if (req.user.role === 'manager' || req.user.role === 'final_approver') {
+      // Approvers are recorded by NAME on the voucher, so that is what has to be matched
+      // — the same comparison authorizeApprover() uses to decide who may act, so what a
+      // person can see and what they can approve cannot drift apart.
+      const me = String(req.user.name || '').trim().toLowerCase();
+
+      // An out-of-office delegate acts for someone else, so they must be able to SEE
+      // that person's claims too. Without this a delegate is asked to approve something
+      // that is invisible to them.
+      const delegators = getActiveDelegatorsFor(req.user.id)
+        .map((d) => String(d.delegator_name || '').trim().toLowerCase())
+        .filter(Boolean);
+      const names = [...new Set([me, ...delegators])].filter(Boolean);
+      const placeholders = names.map(() => '?').join(',') || "''";
+
       vouchers = db.prepare(`
-        SELECT v.*, COALESCE(u.name, v.claimed_by, 'Unknown user') as user_name
-        FROM voucher_requests v
-        LEFT JOIN users u ON v.user_id = u.id
+        ${SELECT_VOUCHER}
         WHERE v.user_id = ?
+           OR LOWER(TRIM(COALESCE(v.approver1_name, ''))) IN (${placeholders})
+           OR LOWER(TRIM(COALESCE(v.approver2_name, ''))) IN (${placeholders})
         ORDER BY v.created_at DESC
-      `).all(req.user.id);
+      `).all(req.user.id, ...names, ...names);
+    } else {
+      vouchers = db.prepare(`${SELECT_VOUCHER} WHERE v.user_id = ? ORDER BY v.created_at DESC`)
+        .all(req.user.id);
     }
 
     res.json(vouchers);
@@ -2404,14 +2439,10 @@ router.get('/vouchers/:id', authenticateToken, (req, res) => {
       return res.status(404).json({ error: 'Voucher not found' });
     }
 
-    // Authorisation: own voucher, admin/coordinator, or assigned approver
-    const isOwner = voucher.user_id === req.user.id;
-    const isPrivileged = ['admin', 'coordinator', 'manager', 'final_approver'].includes(req.user.role);
-    const userName = String(req.user.name || '').trim().toLowerCase();
-    const isApprover1 = String(voucher.approver1_name || '').trim().toLowerCase() === userName;
-    const isApprover2 = String(voucher.approver2_name || '').trim().toLowerCase() === userName;
-
-    if (!isOwner && !isPrivileged && !isApprover1 && !isApprover2) {
+    // Authorisation: own voucher, admin/coordinator oversight, or an assigned approver
+    // (including their active delegate). Deliberately delegated to the shared helper so
+    // this endpoint and the attachment routes cannot drift apart.
+    if (!canViewVoucher(req, voucher)) {
       return res.status(403).json({ error: 'Not authorized to view this voucher' });
     }
 

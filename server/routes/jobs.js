@@ -1770,7 +1770,12 @@ const verifyReworkPages = async (rw) => {
 
 // A rework replaces printed output, so it only makes sense once something has been
 // printed. Drafts and queued jobs are edited normally instead.
-const REWORKABLE_STATUSES = ['printing_completed', 'proof_review', 'rework_requested', 'ready_for_collection'];
+// `sample_review` leads the list deliberately. That is the moment the requestor is
+// holding the sample set with the rest of the run still unprinted — the one point
+// where a correction costs a single set instead of the whole order. Starting at
+// printing_completed meant the fix could only be sent once the waste had happened.
+const REWORKABLE_STATUSES = ['sample_review', 'printing_completed', 'proof_review',
+                             'rework_requested', 'ready_for_collection'];
 
 // Field rules shared by the coordinator's form and the requestor's request, so the
 // two entry points can never drift apart on what counts as a valid rework.
@@ -2075,7 +2080,8 @@ router.post('/:id/reworks/request', authenticateToken, upload.single('pdf'), asy
       cleanupUpload();
       return res.status(403).json({ error: 'Only the person who raised this job can request a rework on it' });
     }
-    // A rework replaces printed output, so there has to be printed output first.
+    // A rework replaces printed output, so something must have been printed — either the
+    // sample set (sample_review) or the full run.
     if (!REWORKABLE_STATUSES.includes(job.status)) {
       cleanupUpload();
       return res.status(400).json({ error: `${jobLabel(job)} has nothing printed to rework yet (it is ${job.status})` });
@@ -2095,6 +2101,29 @@ router.post('/:id/reworks/request', authenticateToken, upload.single('pdf'), asy
     const check = validateReworkFields(req.body || {}, numPages);
     if (check.error) { cleanupUpload(); return res.status(400).json({ error: check.error }); }
 
+    // Paper for the REPRINT. Optional: left blank the operator uses the document's own
+    // stock, which is what happened before these fields existed. Validated against the
+    // rate master rather than free text, so a reprint cannot be booked on a paper that
+    // cannot be priced.
+    const wantedGsm = cleanStr(req.body?.paper_gsm);
+    const wantedSize = cleanStr(req.body?.paper_size);
+    if (wantedGsm || wantedSize) {
+      const known = db.prepare(
+        `SELECT 1 FROM rate_lines
+          WHERE version_id IN (SELECT id FROM rate_versions WHERE status = 'approved')
+            AND (? IS NULL OR paper_gsm = ?)
+            AND (? IS NULL OR paper_size = ?)
+          LIMIT 1`
+      ).get(wantedGsm || null, wantedGsm || null, wantedSize || null, wantedSize || null);
+      if (!known) {
+        cleanupUpload();
+        return res.status(400).json({
+          error: `The rate card does not price ${[wantedGsm && `${wantedGsm} GSM`, wantedSize]
+            .filter(Boolean).join(' / ')}. Pick a paper from the list.`,
+        });
+      }
+    }
+
     const versionNo = (db.prepare('SELECT MAX(version_no) AS v FROM print_job_reworks WHERE job_id = ?').get(job.id)?.v || 1) + 1;
     const reworkId = nextReworkId();
 
@@ -2102,15 +2131,16 @@ router.post('/:id/reworks/request', authenticateToken, upload.single('pdf'), asy
       `INSERT INTO print_job_reworks (
          rework_id, job_id, version_no, pdf_path, pdf_original_name, pdf_size_bytes,
          pdf_sha256, num_pages, modified_pages, modified_pages_norm, modified_page_count,
-         additional_pages, insert_position, change_description,
+         additional_pages, insert_position, change_description, paper_gsm, paper_size,
          created_by, assigned_operator_id, status
-       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, NULL, 'pending')`
+       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, NULL, 'pending')`
     ).run(
       reworkId, job.id, versionNo,
       req.file.filename, req.file.originalname, req.file.size,
       sha256OfFile(absPath), numPages,
       check.rawPages, check.normalised, check.count,
       check.additional, check.insertPosition || null, check.description,
+      wantedGsm || null, wantedSize || null,
       req.user.id
     );
 
@@ -2277,6 +2307,9 @@ router.get('/:id/versions', authenticateToken, (req, res) => {
         modified_pages: r.modified_pages_norm,
         additional_pages: r.additional_pages,
         insert_position: r.insert_position,
+        // Null when the reprint uses the document's own stock.
+        paper_gsm: r.paper_gsm,
+        paper_size: r.paper_size,
         change_description: r.change_description,
         document_id: null,
         rework_id: r.rework_id,

@@ -319,53 +319,12 @@ test('an empty month says so rather than showing a confident zero', { skip: !up 
 
 // ── 16–18: the printing summary ─────────────────────────────────────────────────
 
-test('paper rows aggregate, A5/B5 stays combined and A4/A3 stay separate', { skip: !up && 'dev server not running' }, async () => {
-  const coord = mkUser('PaperCoord', { coordinator: true });
-  const mgr = mkUser('PaperMgr', { role: 'manager' });
-  const user = mkUser('PaperUser', { managerId: mgr.id });
-  const jobs = [
-    mkJob(user, mgr, { approvedAt: JULY, gsm: '80', colour: 'BW', size: 'A4', qty: 500 }),
-    mkJob(user, mgr, { approvedAt: JULY, gsm: '80', colour: 'BW', size: 'A4', qty: 300 }),
-    mkJob(user, mgr, { approvedAt: JULY, gsm: '80', colour: 'BW', size: 'A3', qty: 80 }),
-    mkJob(user, mgr, { approvedAt: JULY, gsm: '80', colour: 'COLOUR', size: 'A4', qty: 200 }),
-    mkJob(user, mgr, { approvedAt: JULY, gsm: '80', colour: 'BW', size: 'A5', qty: 25 }),
-    mkJob(user, mgr, { approvedAt: JULY, gsm: '80', colour: 'BW', size: 'B5', qty: 15 }),
-  ];
-
-  try {
-  await onPanel(coord, async (page) => {
-    await pickMonth(page, '2026-07');
-    await page.locator('select[aria-label="Team member"]').selectOption(String(user.id));
-    await page.waitForTimeout(1600);
-
-    // Read the cells by their column heading rather than by position: the table has
-    // gained a column before now, and an index-based read fails as a wrong quantity
-    // rather than as a missing column, which is far harder to place.
-    const table = page.locator('table').filter({ hasText: 'Paper' }).first();
-    const headers = (await table.locator('thead th').allTextContents()).map((h) => h.trim());
-    const rows = await table.locator('tbody tr').evaluateAll((trs) =>
-      trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.innerText.trim())));
-    const col = (r, name) => r[headers.indexOf(name)];
-    const find = (gsm, type, size) => rows.find((r) =>
-      col(r, 'Paper') === `${gsm} GSM` && col(r, 'Type') === type && col(r, 'Size') === size);
-    const qty = (gsm, type, size) => col(find(gsm, type, size), 'Quantity');
-
-    // 16 + 17: aggregated, and the combined row is preserved
-    assert.equal(qty('80', 'B&W', 'A4'), '800', '500 + 300 aggregated into one row');
-    assert.ok(find('80', 'B&W', 'A5/B5'), '17: A5 and B5 share the template row');
-    assert.equal(qty('80', 'B&W', 'A5/B5'), '40', '25 + 15');
-    // 18: A4 and A3 must never be merged — the template reports them separately
-    assert.equal(qty('80', 'B&W', 'A3'), '80');
-    assert.ok(find('80', 'Color', 'A4'), 'colour stays its own row');
-    assert.equal(rows.some((r) => col(r, 'Size') === 'A4/A3'), false, '18: no folded A4/A3 row');
-  });
-
-  } finally {
-  cleanup(jobs.map((j) => j.jobId), [coord.id, mgr.id, user.id]);
-  }
-});
-
-// ── 14, 20: errors never leave stale figures on screen ──────────────────────────
+// The A5/B5 folding and A4/A3 separation rules used to be asserted here, through the
+// preview's Printing Summary table. That table has been removed from the page, but the
+// rules still decide what the Excel contains — they are covered where they belong:
+//   * monthlyReport.test.js      — 'A5 and B5 fold onto the template single A5/B5 row'
+//   * monthlyReportExcel.test.js — the row-index assertions for 80|BW|A5/B5 and A4/A3
+// Deleting this UI test therefore loses no coverage of the rule itself.
 
 test('a failed reload clears the previous month rather than showing it under a new heading', { skip: !up && 'dev server not running' }, async () => {
   const coord = mkUser('ErrCoord', { coordinator: true });

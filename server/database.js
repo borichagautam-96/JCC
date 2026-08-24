@@ -1386,6 +1386,19 @@ const initDatabase = () => {
   // Rush/priority flag (1 = rush → jumps the queue).
   try { db.exec('ALTER TABLE print_jobs ADD COLUMN priority INTEGER DEFAULT 0'); } catch (_) { /* exists */ }
 
+  // Paper the REWORK is to be printed on.
+  //
+  // A rework is not always reprinted on the stock the original used — a corrected page
+  // may go onto heavier paper, or a colour page onto a different size. Without these the
+  // operator had to assume the original document's spec, and the costing had nothing to
+  // price the reprint against.
+  //
+  // Nullable: an existing rework, and any where the requestor does not care, simply
+  // inherits the document's paper as before.
+  for (const col of ['paper_gsm TEXT', 'paper_size TEXT']) {
+    try { db.exec(`ALTER TABLE print_job_reworks ADD COLUMN ${col}`); } catch (_) { /* exists */ }
+  }
+
   // Sample-set approval: print ONE set, get it approved, then print the rest.
   //
   // The existing proof flow releases a copy only after the whole run is printed, which

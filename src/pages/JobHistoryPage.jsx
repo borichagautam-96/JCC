@@ -80,15 +80,46 @@ const JobHistoryPage = () => {
     const [reworkForm, setReworkForm] = useState(null);
     const [reworkBusy, setReworkBusy] = useState(false);
     const [pagePreview, setPagePreview] = useState(null);
+    // Paper options for a rework, taken from the rate master rather than hardcoded:
+    // adding a rate makes the paper selectable here with no code change, and a paper the
+    // card cannot price is never offered.
+    const [paperOptions, setPaperOptions] = useState({ gsms: [], sizes: [] });
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const res = await fetch('/api/rates/print-options', { headers: authHeaders() });
+                if (!res.ok) return;
+                const data = await res.json();
+                const combos = data?.combinations || [];
+                if (cancelled || !combos.length) return;
+                setPaperOptions({
+                    gsms: [...new Set(combos.map((c) => String(c.gsm)))].sort((a, b) => Number(a) - Number(b)),
+                    sizes: [...new Set(combos.map((c) => c.size))].sort(),
+                });
+            } catch {
+                // Leave the lists empty — the fields then offer only "same as document",
+                // which is the behaviour before these dropdowns existed.
+            }
+        })();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     const [versions, setVersions] = useState({});
     const [changeLog, setChangeLog] = useState({});   // jobId -> submissions[]
 
     // Statuses where something has actually been printed, so a rework makes sense.
     // Before that the job is still editable in the normal way.
-    const REWORKABLE = ['printing_completed', 'proof_review', 'rework_requested', 'ready_for_collection'];
+    // Mirrors REWORKABLE_STATUSES on the server. sample_review is included so the fix
+    // can be sent while the requestor still has the sample in hand and the rest of
+    // the run is unprinted — waiting until printing_completed wastes the whole order.
+    const REWORKABLE = ['sample_review', 'printing_completed', 'proof_review',
+                        'rework_requested', 'ready_for_collection'];
     const EMPTY_REWORK = {
         file: null, modified_pages: '', additional_pages: '0',
-        insert_mode: 'end', insert_page: '', change_description: '',
+        // Blank = reprint on the document's existing paper.
+        paper_gsm: '', paper_size: '', change_description: '',
     };
 
     const openReworkForm = (job) => {
@@ -129,18 +160,15 @@ const JobHistoryPage = () => {
         if (f.change_description.trim().length < 10) { await dialog.alert('Describe what changed in at least a few words — the operator reads this.', { title: 'Description required', variant: 'warning' }); return; }
 
         const additional = Number(f.additional_pages || 0);
-        let insertPosition = '';
-        if (additional > 0) {
-            if (f.insert_mode === 'end') insertPosition = 'End of document';
-            else if (!f.insert_page) { await dialog.alert(`Say where the ${additional} new page(s) go.`, { title: 'Insert position required', variant: 'warning' }); return; }
-            else insertPosition = `${f.insert_mode === 'after' ? 'After' : 'Before'} page ${f.insert_page}`;
-        }
 
         const body = new FormData();
         body.append('pdf', f.file);
         body.append('modified_pages', f.modified_pages.trim());
         body.append('additional_pages', String(additional));
-        if (insertPosition) body.append('insert_position', insertPosition);
+        // Sent only when chosen, so an unset field means "same as the document" rather
+        // than an empty string the server would have to interpret.
+        if (f.paper_gsm) body.append('paper_gsm', f.paper_gsm);
+        if (f.paper_size) body.append('paper_size', f.paper_size);
         body.append('change_description', f.change_description.trim());
 
         setReworkBusy(true);
@@ -760,7 +788,7 @@ const JobHistoryPage = () => {
                                 <div className="table-container" style={{ marginTop: '0.5rem' }}>
                                     <table className="table">
                                         <thead>
-                                            <tr><th>Ver</th><th>Uploaded By</th><th>Date</th><th>Changed Pages</th><th>Addl</th><th>PDF</th></tr>
+                                            <tr><th>Ver</th><th>Uploaded By</th><th>Date</th><th>Changed Pages</th><th>Addl</th><th>Paper</th><th>PDF</th></tr>
                                         </thead>
                                         <tbody>
                                             {rows.map((v) => (
@@ -770,6 +798,9 @@ const JobHistoryPage = () => {
                                                     <td className="text-muted">{formatDate(v.uploaded_at)}</td>
                                                     <td>{v.modified_pages || '\u2014'}</td>
                                                     <td>{v.additional_pages ? `+${v.additional_pages}` : '0'}</td>
+                                                    {/* An em dash means the reprint used the document's own paper,
+                                                        which is the normal case and not worth spelling out. */}
+                                                    <td>{[v.paper_gsm && `${v.paper_gsm} GSM`, v.paper_size].filter(Boolean).join(' / ') || '\u2014'}</td>
                                                     <td><button className="btn btn-sm btn-outline" onClick={() => openVersionPdf(jobId, v)}>Open</button></td>
                                                 </tr>
                                             ))}
@@ -823,7 +854,7 @@ const JobHistoryPage = () => {
                                         : <span className="text-muted" style={{ fontSize: '0.75rem' }}>Single pages, lists or ranges — 12 · 5, 8, 19 · 30-36 · 5, 8, 30-36</span>}
                             </div>
 
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.85rem' }}>
                                 <div className="input-group">
                                     <label className="input-label">Pages added</label>
                                     <input type="number" min="0" className="input-field" value={reworkForm.additional_pages}
@@ -831,20 +862,22 @@ const JobHistoryPage = () => {
                                     <span className="text-muted" style={{ fontSize: '0.75rem' }}>0 if you added none</span>
                                 </div>
                                 <div className="input-group">
-                                    <label className="input-label">
-                                        Where do they go? {Number(reworkForm.additional_pages) > 0 && <span style={{ color: '#DC2626' }}>*</span>}
-                                    </label>
-                                    <select className="input-field" value={reworkForm.insert_mode} disabled={!(Number(reworkForm.additional_pages) > 0)}
-                                            onChange={(e) => setReworkForm({ ...reworkForm, insert_mode: e.target.value })}>
-                                        <option value="end">End of document</option>
-                                        <option value="after">After page…</option>
-                                        <option value="before">Before page…</option>
+                                    <label className="input-label">Paper GSM</label>
+                                    <select className="input-field" value={reworkForm.paper_gsm}
+                                            onChange={(e) => setReworkForm({ ...reworkForm, paper_gsm: e.target.value })}>
+                                        {/* Blank means "whatever the document already uses" — the
+                                            common case, and what happened before this field existed. */}
+                                        <option value="">Same as document</option>
+                                        {paperOptions.gsms.map((g) => <option key={g} value={g}>{g} GSM</option>)}
                                     </select>
-                                    {Number(reworkForm.additional_pages) > 0 && reworkForm.insert_mode !== 'end' && (
-                                        <input type="number" min="1" className="input-field" style={{ marginTop: '0.4rem' }}
-                                               placeholder="Page number" value={reworkForm.insert_page}
-                                               onChange={(e) => setReworkForm({ ...reworkForm, insert_page: e.target.value })} />
-                                    )}
+                                </div>
+                                <div className="input-group">
+                                    <label className="input-label">Paper size</label>
+                                    <select className="input-field" value={reworkForm.paper_size}
+                                            onChange={(e) => setReworkForm({ ...reworkForm, paper_size: e.target.value })}>
+                                        <option value="">Same as document</option>
+                                        {paperOptions.sizes.map((z) => <option key={z} value={z}>{z}</option>)}
+                                    </select>
                                 </div>
                             </div>
 

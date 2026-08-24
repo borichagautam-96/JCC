@@ -10,9 +10,14 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import db from '../database.js';
 import jobsRouter from '../routes/jobs.js';
 import { JWT_SECRET } from '../middleware/auth.js';
+
+const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../uploads/print-jobs');
 
 const app = express();
 app.use(express.json());
@@ -53,6 +58,14 @@ const makeJob = (requestor, operator, { status = 'printing', sampleRequired = 1,
 
 const cleanup = (jobIds, userIds) => {
   for (const id of jobIds) {
+    // Reworks first, and their uploaded PDFs with them: the tests below raise real
+    // reworks, and foreign_keys is OFF at runtime so deleting the job alone leaves the
+    // rework row orphaned and its file on disk for ever.
+    for (const r of db.prepare('SELECT pdf_path FROM print_job_reworks WHERE job_id = ?').all(id)) {
+      if (!r.pdf_path) continue;
+      try { fs.unlinkSync(path.join(uploadsDir, path.basename(r.pdf_path))); } catch { /* already gone */ }
+    }
+    db.prepare('DELETE FROM print_job_reworks WHERE job_id = ?').run(id);
     db.prepare('DELETE FROM print_job_documents WHERE job_id = ?').run(id);
     db.prepare("DELETE FROM audit_logs WHERE entity_type = 'print_job' AND entity_id = ?").run(id);
     db.prepare('DELETE FROM print_jobs WHERE id = ?').run(id);
@@ -64,6 +77,13 @@ const cleanup = (jobIds, userIds) => {
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
   }
 };
+
+// A structurally valid minimal PDF — enough for the upload handler to accept and
+// for the page counter to read a page count from.
+// A structurally valid PDF with 20 pages. The page count matters: modified_pages is
+// validated against the uploaded file, so a 1-page fixture makes '5, 8' a legitimate
+// rejection rather than a test of the rework path.
+const MINIMAL_PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R 21 0 R 22 0 R]/Count 20>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n6 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n7 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n8 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n9 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n10 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n11 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n12 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n13 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n14 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n15 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n16 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n17 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n18 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n19 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n20 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n21 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n22 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Size 23/Root 1 0 R>>\n%%EOF\n';
 
 const jobRow = (id) => db.prepare(
   `SELECT status, sample_required, sample_size, sample_sent_at, sample_verdict_at,
@@ -312,6 +332,55 @@ test('a verdict only applies to a job actually awaiting one', async () => {
 });
 
 // ── The stop cannot be skipped ──────────────────────────────────────────────────
+
+test('a corrected PDF can be sent while the sample is still under review', async () => {
+  const req = makeUser();
+  const op = makeUser({ operator: true });
+  const { jobId } = makeJob(req, op, { copies: 100 });
+  try {
+    await sendSample(op, jobId, { sample_size: 1 }).expect(200);
+    assert.equal(jobRow(jobId).status, 'sample_review');
+
+    // The whole point of the sample step: the requestor is holding one set with 99 still
+    // unprinted, so the fix must be sendable NOW. Requiring printing_completed first
+    // meant the correction could only arrive after the waste had already happened.
+    const res = await request(app)
+      .post(`/api/jobs/${jobId}/reworks/request`)
+      .set('Authorization', `Bearer ${tokenFor(req)}`)
+      .field('modified_pages', '5, 8')
+      .field('change_description', 'Revision table wrong on page 5')
+      .field('additional_pages', '0')
+      .attach('pdf', Buffer.from(MINIMAL_PDF), 'revised.pdf');
+
+    assert.equal(res.status, 201, res.body?.error);
+    assert.equal(jobRow(jobId).status, 'rework_requested');
+  } finally { cleanup([jobId], [req.id, op.id]); }
+});
+
+test('the remainder cannot be printed once a rework is raised from the sample', async () => {
+  const req = makeUser();
+  const op = makeUser({ operator: true });
+  const { jobId } = makeJob(req, op, { copies: 100 });
+  try {
+    await sendSample(op, jobId, { sample_size: 1 }).expect(200);
+    await request(app)
+      .post(`/api/jobs/${jobId}/reworks/request`)
+      .set('Authorization', `Bearer ${tokenFor(req)}`)
+      .field('modified_pages', '5')
+      .field('change_description', 'wrong page')
+      .field('additional_pages', '0')
+      .attach('pdf', Buffer.from(MINIMAL_PDF), 'revised.pdf')
+      .expect(201);
+
+    // Printing the other 99 from the superseded file is exactly the waste this prevents.
+    const res = await request(app)
+      .post(`/api/jobs/${jobId}/complete-printing`)
+      .set('Authorization', `Bearer ${tokenFor(op)}`)
+      .send({});
+    assert.equal(res.status, 400);
+    assert.equal(jobRow(jobId).status, 'rework_requested');
+  } finally { cleanup([jobId], [req.id, op.id]); }
+});
 
 test('a job under sample review cannot be marked complete', async () => {
   const req = makeUser();

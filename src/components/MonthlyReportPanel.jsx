@@ -138,13 +138,6 @@ const MonthlyReportPanel = ({ authHeaders }) => {
 
     const options = report?.options || { managers: [], members: [], departments: [], debit_codes: [], projects: [] };
 
-    // Which summary rows the rate template cannot price. Keyed the same way the API
-    // keys them, so the marking cannot drift from the warning panel.
-    const unmappedKeys = useMemo(
-        () => new Set((report?.unmapped_rows || []).map((r) => r.key)),
-        [report],
-    );
-
     // Picking a manager narrows the member list to their team. Members carry their
     // manager_id on the option itself, so this needs no extra request.
     const visibleMembers = filters.manager
@@ -295,100 +288,6 @@ const MonthlyReportPanel = ({ authHeaders }) => {
                             <Stat label="Finishing" value={money(report.totals.finishing_paise)} />
                             <Stat label="Grand total" value={money(report.totals.grand_total_paise)}
                                   tone="var(--stat-emerald)" />
-                        </div>
-                    </div>
-
-                    {/* ── Items the rate template cannot price ──
-                        Shown above the summary, not below it: the figures underneath are
-                        incomplete and the reader needs to know that before reading them. */}
-                    {report.has_unmapped && (
-                        <div className="glass-card" style={{
-                            marginBottom: '1rem', borderLeft: '4px solid #b00020',
-                        }}>
-                            <h3 style={{ marginTop: 0, fontSize: '1rem', color: '#b00020' }}>
-                                ⚠ {report.unmapped_rows.length} item{report.unmapped_rows.length === 1 ? '' : 's'} could not be
-                                mapped to the current rate template
-                            </h3>
-                            <p className="text-muted" style={{ fontSize: '0.82rem', marginTop: 0 }}>
-                                No rate exists on the template for these, so they carry no amount and are
-                                <strong> excluded from the Grand Total above</strong>. They are listed rather
-                                than priced against a different paper, and appear on the Excel’s
-                                “Unmapped Items” sheet.
-                            </p>
-                            <div className="table-container">
-                                <table className="table table-compact">
-                                    <thead>
-                                        <tr><th>Service</th><th>Paper</th><th>Type</th><th>Size</th>
-                                            <th style={{ textAlign: 'right' }}>Quantity</th><th>Status</th></tr>
-                                    </thead>
-                                    <tbody>
-                                        {report.unmapped_rows.map((r) => (
-                                            <tr key={r.key}>
-                                                <td>{r.label || '—'}</td>
-                                                <td style={{ fontWeight: 600 }}>{r.paper_gsm ? `${r.paper_gsm} GSM` : '—'}</td>
-                                                <td>{r.colour_label || '—'}</td>
-                                                <td>{r.paper_size || '—'}</td>
-                                                <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
-                                                    {num(r.quantity)}
-                                                </td>
-                                                <td style={{ color: '#b00020', fontWeight: 600, fontSize: '0.78rem' }}>
-                                                    {r.reason || 'RATE NOT CONFIGURED'}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* ── Printing summary: the Excel rate block ── */}
-                    <div className="glass-card" style={{ marginBottom: '1rem' }}>
-                        <h3 style={{ marginTop: 0, color: 'var(--text-strong)', fontSize: '1.05rem' }}>
-                            Printing Summary
-                        </h3>
-                        <p className="text-muted" style={{ fontSize: '0.82rem', marginTop: 0 }}>
-                            Monthly cumulative quantity per paper, type and size — the figures that fill the
-                            Qty column of the printing department's sheet.
-                        </p>
-                        <div className="table-container table-scroll">
-                            <table className="table table-compact">
-                                <thead>
-                                    <tr><th>Service</th><th>Paper</th><th>Type</th><th>Size</th>
-                                        <th style={{ textAlign: 'right' }}>Quantity</th></tr>
-                                </thead>
-                                <tbody>
-                                    {report.paper_rows.map((r) => {
-                                        // A row listed here but absent from the Excel rate block would read
-                                        // as an ordinary priced line. Mark it, so this table cannot
-                                        // contradict the warning above it.
-                                        const isUnmapped = unmappedKeys.has(r.key);
-                                        return (
-                                        <tr key={r.key} style={isUnmapped ? { opacity: 0.75 } : undefined}>
-                                            {/* Two rows can share paper, type and size and still belong on
-                                                different rate rows — "Plain paper" A3/100 GSM against ordinary
-                                                printing on A3/100 GSM. Without the service they look like a
-                                                duplicate. */}
-                                            <td>
-                                                {r.label || '—'}
-                                                {isUnmapped && (
-                                                    <span style={{ color: '#b00020', fontWeight: 700, fontSize: '0.7rem',
-                                                                   marginLeft: '0.4rem', whiteSpace: 'nowrap' }}>
-                                                        ⚠ NOT ON TEMPLATE
-                                                    </span>
-                                                )}
-                                            </td>
-                                            <td style={{ fontWeight: 600 }}>{r.paper_gsm ? `${r.paper_gsm} GSM` : '—'}</td>
-                                            <td>{r.colour_label || '—'}</td>
-                                            <td>{r.paper_size || '—'}</td>
-                                            <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
-                                                {num(r.quantity)}
-                                            </td>
-                                        </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
                         </div>
                     </div>
 

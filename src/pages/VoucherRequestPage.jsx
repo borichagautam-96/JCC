@@ -1736,7 +1736,7 @@ const VoucherRequestPage = () => {
 
                         {/* Attachment */}
                         <div className="input-group" style={{ marginTop: 'var(--spacing-lg)' }}>
-                            <label className="input-label">Attachment (Invoice/Supporting Document)</label>
+                            <label className="input-label">Attachment Invoice (Physical copy of the invoice to be submitted to the Buyer)</label>
                             <div className="voucher-file-upload">
                                 <input
                                     type="file"
