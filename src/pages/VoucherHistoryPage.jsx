@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Download, Copy } from 'lucide-react';
+import { Search, Download, Copy, Eye } from 'lucide-react';
 import DownloadButton from '../components/DownloadButton';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
@@ -7,6 +7,43 @@ import { isPending, isApproved, isRejected } from '../constants/voucherStatus';
 import { useDialog } from '../components/DialogProvider';
 import '../voucher-styles.css';
 import { daysSince, formatDate, formatDateTime } from '../utils/datetime';
+
+// Label/value pairs for the read-only claim view. Rows with no value are dropped
+// rather than rendered as blanks — a claim that skipped optional fields should not
+// show a column of dashes.
+// Plain-text labels for the Status and Buyer ACK columns, at module scope so the
+// search filter can use them — the styled maps inside the component are declared
+// after the filter runs, and const is not hoisted.
+const STATUS_LABELS = {
+    pending: 'Pending',
+    pending_approval_1: 'Pending Manager Approval',
+    pending_approval_2: 'Pending Final Approval',
+    approved: 'Approved',
+    rejected: 'Rejected',
+    info_requested: 'Info Requested',
+    recalled: 'Recalled',
+};
+
+const BUYER_ACK_LABELS = {
+    pending: 'Awaiting buyer',
+    received: 'Received',
+    issue_raised: 'Issue raised',
+};
+
+const ViewGrid = ({ rows }) => (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.6rem 1rem' }}>
+        {rows.filter(([, v]) => v != null && String(v).trim() !== '').map(([label, value]) => (
+            <div key={label + String(value)} style={{ minWidth: 0 }}>
+                <div className="text-muted" style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    {label}
+                </div>
+                {/* A long unbroken value — an email, a supplier name — would otherwise
+                    overflow its grid cell and sit on top of the next one. */}
+                <div style={{ fontSize: '0.86rem', fontWeight: 600, overflowWrap: 'anywhere' }}>{value}</div>
+            </div>
+        ))}
+    </div>
+);
 
 const VoucherHistoryPage = () => {
     const navigate = useNavigate();
@@ -78,6 +115,10 @@ const VoucherHistoryPage = () => {
         basic_amount: '',
         po_number: '',
         invoice_number: '',
+        project_code: '',
+        // A File, or null to keep whatever is already attached. Skipped by the
+        // field-by-field append in handleSubmitResubmission and added separately.
+        attachment: null,
         responseNote: ''
     });
 
@@ -90,6 +131,8 @@ const VoucherHistoryPage = () => {
             basic_amount: voucher.basic_amount || '',
             po_number: voucher.po_number || '',
             invoice_number: voucher.invoice_number || '',
+            project_code: voucher.project_code || '',
+            attachment: null,
             responseNote: ''
         });
     };
@@ -103,8 +146,33 @@ const VoucherHistoryPage = () => {
             basic_amount: '',
             po_number: '',
             invoice_number: '',
+            project_code: '',
+            attachment: null,
             responseNote: ''
         });
+    };
+
+    // Read-only view of everything the claimant filled in.
+    //
+    // Fetched fresh rather than reusing the list row: the list carries only the columns
+    // the table needs, and a viewer built from it would silently omit whatever was not
+    // in that SELECT.
+    const [viewVoucher, setViewVoucher] = useState(null);
+    const [viewLoading, setViewLoading] = useState(false);
+
+    const openViewModal = async (voucher) => {
+        setViewVoucher({ ...voucher, _partial: true });
+        setViewLoading(true);
+        try {
+            const res = await fetch(`/api/jcc/vouchers/${voucher.id}`, {
+                headers: { Authorization: `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() },
+            });
+            if (res.ok) setViewVoucher(await res.json());
+        } catch (e) {
+            console.warn('claim detail load failed', e);
+        } finally {
+            setViewLoading(false);
+        }
     };
 
     const handleSubmitResubmission = async () => {
@@ -115,15 +183,27 @@ const VoucherHistoryPage = () => {
             : `/api/jcc/vouchers/${resubmitVoucher.id}/resubmit`;
 
         try {
-            const response = await fetch(url, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId()
-                },
-                body: JSON.stringify(resubmitData)
-            });
+            // Resubmission carries an optional replacement invoice, so it goes as
+            // multipart. Content-Type is deliberately NOT set — the browser has to add
+            // its own multipart boundary, and naming the type here would strip it and
+            // the server would parse nothing.
+            //
+            // "Respond to approver" has no file field and stays JSON.
+            let body;
+            const headers = { Authorization: `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() };
+            if (isRespond) {
+                headers['Content-Type'] = 'application/json';
+                body = JSON.stringify(resubmitData);
+            } else {
+                body = new FormData();
+                Object.entries(resubmitData).forEach(([k, v]) => {
+                    if (k === 'attachment') return;
+                    body.append(k, v == null ? '' : String(v));
+                });
+                if (resubmitData.attachment) body.append('attachment', resubmitData.attachment);
+            }
+
+            const response = await fetch(url, { method: 'POST', headers, body });
 
             if (response.ok) {
                 await dialog.alert(isRespond ? 'Response sent — your claim is back with the approver.' : 'Voucher resubmitted successfully!');
@@ -161,20 +241,41 @@ const VoucherHistoryPage = () => {
     };
 
     // Filter vouchers based on search term
-    const filteredVouchers = vouchers.filter(voucher => {
-        if (!searchTerm) return true;
+    // Search covers every column the table shows, not just three of them: the point
+    // is "find it by whatever I remember about it". indexOf is called once per row
+    // rather than inside the predicate, which was O(n^2) on a long history.
+    const filteredVouchers = (() => {
+        const search = searchTerm.trim().toLowerCase();
+        if (!search) return vouchers;
 
-        const search = searchTerm.toLowerCase();
-        const srNo = vouchers.indexOf(voucher) + 1;
-        const jccId = (voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`).toLowerCase();
-        const invoiceNo = (voucher.invoice_number || '').toLowerCase();
+        return vouchers.filter((voucher, index) => {
+            const status = STATUS_LABELS[voucher.status] || voucher.status || '';
+            const buyerAck = BUYER_ACK_LABELS[String(voucher.buyer_ack_status || 'pending').toLowerCase()] || '';
+            const gross = voucher.gross_amount ?? voucher.basic_amount;
 
-        return (
-            srNo.toString().includes(search) ||
-            jccId.includes(search) ||
-            invoiceNo.includes(search)
-        );
-    });
+            return [
+                index + 1,                                              // SR No.
+                voucher.jcc_number,
+                `JCC${String(voucher.id).padStart(4, '0')}`,
+                voucher.supplier,
+                voucher.invoice_number,
+                voucher.po_number,
+                voucher.user_name,                                      // Created by
+                voucher.claimed_by,
+                status,
+                buyerAck,
+                voucher.buyer_ack_note,
+                voucher.prior_buyer_ack_note,
+                voucher.department,
+                voucher.department_code,
+                voucher.project_code,
+                voucher.description,
+                // Amounts match both as typed (1180) and as displayed (1,180).
+                gross,
+                gross != null ? Number(gross).toLocaleString() : null,
+            ].filter((v) => v != null).some((v) => String(v).toLowerCase().includes(search));
+        });
+    })();
 
     const handleDownloadPDF = async (voucher) => {
         const voucherId = voucher?.id;
@@ -246,6 +347,35 @@ const VoucherHistoryPage = () => {
         settled: [],
         failed: ['payment_initiated', 'reversed'],
         reversed: ['payment_initiated'],
+    };
+
+    // What the buyer said about the claim after it was approved.
+    const buyerAckStyles = {
+        pending: { bg: '#F1F5F9', text: '#334155', label: 'Awaiting buyer' },
+        received: { bg: '#DCFCE7', text: '#166534', label: 'Received' },
+        issue_raised: { bg: '#FEE2E2', text: '#991B1B', label: 'Issue raised' },
+    };
+
+    const renderBuyerAckBadge = (status) => {
+        const style = buyerAckStyles[String(status || 'pending').toLowerCase()] || buyerAckStyles.pending;
+        return (
+            <span className="inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold"
+                  style={{ background: style.bg, color: style.text }}>
+                {style.label}
+            </span>
+        );
+    };
+
+    // The server stores the resubmission diff as JSON. Bad JSON must not break the
+    // page, so a parse failure just means there is no detail to show.
+    const parseCorrections = (voucher) => {
+        if (!voucher?.last_correction_summary) return [];
+        try {
+            const parsed = JSON.parse(voucher.last_correction_summary);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch {
+            return [];
+        }
     };
 
     const supplierAckStyles = {
@@ -563,7 +693,7 @@ const VoucherHistoryPage = () => {
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
                     <input
                         type="text"
-                        placeholder="Search by SR No., Voucher ID, or Invoice No..."
+                        placeholder="Search JCC no., supplier, invoice, PO, status, amount…"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                         className="premium-search-field w-full rounded-lg border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
@@ -573,7 +703,7 @@ const VoucherHistoryPage = () => {
                     <p className="text-sm text-slate-500">
                         {searchTerm
                             ? `Found ${filteredVouchers.length} result${filteredVouchers.length !== 1 ? 's' : ''}`
-                            : 'Search by SR number, voucher ID, or invoice number'}
+                            : 'Search across every column — JCC no., supplier, invoice, PO, status, amount…'}
                     </p>
                     {searchTerm && (
                         <button onClick={() => setSearchTerm('')} className="btn btn-danger">
@@ -597,7 +727,7 @@ const VoucherHistoryPage = () => {
                                 <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">PO NO.</th>
                                 <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">STATUS</th>
 
-                                <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">SUPPLIER ACK</th>
+                                <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">BUYER ACK</th>
                                 <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">CREATED BY</th>
                                 <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">DATE</th>
                                 <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-700">DOWNLOAD JCC</th>
@@ -621,23 +751,37 @@ const VoucherHistoryPage = () => {
                                         </td>
                                         <td className="px-4 py-3 text-sm text-slate-700">{voucher.supplier}</td>
                                         <td className="px-4 py-3 text-sm text-slate-700">{voucher.invoice_number}</td>
+                                        {/* Gross — what is actually payable, and what consumes the
+                                            PO budget. Falls back to basic on older rows written
+                                            before gross_amount existed. */}
                                         <td className="px-4 py-3 text-sm font-semibold text-slate-900">
-                                            ₹{Number.parseFloat(voucher.basic_amount || 0).toLocaleString()}
+                                            ₹{Number.parseFloat(voucher.gross_amount || voucher.basic_amount || 0).toLocaleString()}
                                         </td>
                                         <td className="px-4 py-3 text-sm text-slate-700">{voucher.po_number || '-'}</td>
-                                        <td className="px-4 py-3">{getStatusBadge(voucher.status)}</td>
+                                        <td className="px-4 py-3 align-top">{getStatusBadge(voucher.status)}</td>
 
-                                        <td className="px-4 py-3">
-                                            <div className="flex flex-col gap-1">
-                                                {renderSupplierAckBadge(voucher.supplier_ack_status)}
-                                                {voucher.supplier_ack_email && (
-                                                    <span className="text-xs text-slate-500">{voucher.supplier_ack_email}</span>
+                                        {/* What the buyer said. An issue is the one thing here the
+                                            claimant has to act on, so the note is shown in the row
+                                            rather than hidden behind the View button. */}
+                                        <td className="px-4 py-3 align-top">
+                                            {/* A plain block, not a flex column: the Status badge beside
+                                                this one is inline and sits on a text baseline, so a flex
+                                                item here would land 2px higher and the two badges would
+                                                not line up. */}
+                                            <div className="space-y-1">
+                                                {renderBuyerAckBadge(voucher.buyer_ack_status)}
+                                                {voucher.buyer_ack_note && (
+                                                    <div className="text-xs" style={{ color: '#991B1B', maxWidth: '190px' }}>
+                                                        &ldquo;{voucher.buyer_ack_note}&rdquo;
+                                                    </div>
                                                 )}
-                                                {voucher.supplier_ack_status === 'pending' && voucher.supplier_ack_expires_at && (
-                                                    <span className="text-xs text-slate-500">Expires {formatDateTime(voucher.supplier_ack_expires_at)}</span>
-                                                )}
-                                                {['acknowledged', 'rejected'].includes((voucher.supplier_ack_status || '').toLowerCase()) && voucher.supplier_ack_at && (
-                                                    <span className="text-xs text-slate-500">Updated {formatDateTime(voucher.supplier_ack_at)}</span>
+                                                {/* Their earlier complaint, once it has been corrected and is
+                                                    waiting on them again. */}
+                                                {String(voucher.buyer_ack_status || 'pending').toLowerCase() === 'pending'
+                                                    && voucher.prior_buyer_ack_note && (
+                                                    <div className="text-xs" style={{ color: '#B45309', maxWidth: '190px' }}>
+                                                        Fixed: &ldquo;{voucher.prior_buyer_ack_note}&rdquo;
+                                                    </div>
                                                 )}
                                             </div>
                                         </td>
@@ -647,6 +791,17 @@ const VoucherHistoryPage = () => {
                                         </td>
                                         <td className="px-4 py-3">
                                             <div className="flex items-center gap-2">
+
+                                                {(voucher.status === 'approved' || voucher.status === 'processed') && (
+                                                    <DownloadButton
+                                                        onDownload={() => handleDownloadPDF(voucher)}
+                                                        className="inline-flex items-center rounded-md p-1.5 text-blue-700 hover:bg-blue-50"
+                                                        title="Download JCC PDF"
+                                                        aria-label="Download JCC PDF"
+                                                    >
+                                                        <Download className="h-4 w-4" />
+                                                    </DownloadButton>
+                                                )}
 
                                                 {/* Clone into a new claim — only for roles that can create claims */}
                                                 {['initiator', 'user', 'admin'].includes(user?.role) && (
@@ -664,24 +819,25 @@ const VoucherHistoryPage = () => {
                                                         approver1: voucher.approver1_name || '',
                                                         approver2: voucher.approver2_name || '',
                                                     } } })}
-                                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                                                    className="inline-flex items-center rounded-md p-1.5 text-indigo-700 hover:bg-indigo-50"
                                                     title="Clone into a new claim (vendor, PO, project, approvers)"
+                                                    aria-label="Clone into a new claim"
                                                 >
                                                     <Copy className="h-4 w-4" />
-                                                    Clone
                                                 </button>
                                                 )}
 
-                                                {(voucher.status === 'approved' || voucher.status === 'processed') && (
-                                                    <DownloadButton
-                                                        onDownload={() => handleDownloadPDF(voucher)}
-                                                        className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                                                        title="Download JCC PDF"
-                                                    >
-                                                        <Download className="h-4 w-4" />
-                                                        PDF
-                                                    </DownloadButton>
-                                                )}
+                                                {/* View — the whole claim as it was filled in. Icon-only: the
+                                                    row already carries five controls, and a word here pushed the
+                                                    table into a horizontal scroll. */}
+                                                <button
+                                                    onClick={() => openViewModal(voucher)}
+                                                    className="btn-icon-neutral inline-flex items-center rounded-md p-1.5 text-slate-600 hover:bg-slate-100"
+                                                    title="View the full claim"
+                                                    aria-label="View the full claim"
+                                                >
+                                                    <Eye className="h-4 w-4" />
+                                                </button>
 
                                                 {/* Resubmit — for rejected OR recalled claims (same JCC number, back to approval) */}
                                                 {(['rejected', 'recalled'].includes(voucher.status) && (!user.id || user.id === voucher.user_id || user.role === 'admin')) && (
@@ -697,14 +853,28 @@ const VoucherHistoryPage = () => {
                                                     </button>
                                                 )}
 
-                                                {/* Recall — the claimant (or admin) can pull back their own claim to fix it */}
+                                                {/* Recall — the claimant (or admin) can pull back their own claim to fix it.
+                                                    Once only: a recall wipes both approvals, so repeated ones would
+                                                    let a claim be re-edited after every sign-off. Shown DISABLED
+                                                    rather than hidden, so the reason is visible instead of the
+                                                    button silently vanishing. */}
                                                 {(['pending_approval_1', 'pending_approval_2', 'approved'].includes(voucher.status) && (!user.id || user.id === voucher.user_id || user.role === 'admin')) && (
                                                     <button
                                                         onClick={() => handleRecall(voucher)}
-                                                        className="inline-flex items-center gap-1 rounded-md border border-orange-300 px-2.5 py-1.5 text-xs font-semibold text-orange-700 hover:bg-orange-50"
-                                                        title="Recall this claim to fix a mistake — same JCC number, goes back for approval"
+                                                        disabled={!!voucher.recalled_at}
+                                                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1.5 text-xs font-semibold ${
+                                                            voucher.recalled_at
+                                                                ? 'border-slate-200 text-slate-400 cursor-not-allowed'
+                                                                : 'border-orange-300 text-orange-700 hover:bg-orange-50'
+                                                        }`}
+                                                        title={voucher.recalled_at
+                                                            ? 'Already recalled once — ask an approver to return it if it still needs changes'
+                                                            : 'Recall this claim to fix a mistake — same JCC number, goes back for approval'}
                                                     >
-                                                        ↩ Recall
+                                                        {/* "Used" rather than "Recalled once": the two-word label
+                                                            wrapped onto a second line and stretched every row. The
+                                                            full explanation is in the tooltip. */}
+                                                        ↩ {voucher.recalled_at ? 'Used' : 'Recall'}
                                                     </button>
                                                 )}
 
@@ -744,6 +914,189 @@ const VoucherHistoryPage = () => {
                 </div>
             </div>
 
+            {viewVoucher && (
+                <div className="voucher-modal-backdrop">
+                    <div className="voucher-modal voucher-modal-lg">
+                        <div className="voucher-modal-header">
+                            <h3 className="voucher-modal-title">
+                                {viewVoucher.jcc_number || `JCC${String(viewVoucher.id).padStart(4, '0')}`}
+                                <span style={{ marginLeft: '0.6rem' }}>{getStatusBadge(viewVoucher.status)}</span>
+                            </h3>
+                            <button onClick={() => setViewVoucher(null)} className="btn btn-outline">Close</button>
+                        </div>
+
+                        {viewLoading && <p style={{ margin: '0.75rem 0 0', color: 'var(--text-muted)' }}>Loading…</p>}
+
+                        {/* Grouped the way the claim form asks for it, so a reader can check
+                            the screen against what they typed rather than hunting a flat list. */}
+                        <div className="voucher-modal-panel" style={{ marginTop: '0.75rem' }}>
+                            <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>Claim</div>
+                            <ViewGrid rows={[
+                                ['Claimed by', viewVoucher.claimed_by],
+                                ['Department', [viewVoucher.department, viewVoucher.department_code].filter(Boolean).join(' · ')],
+                                ['Claim date', viewVoucher.claimed_date ? formatDate(viewVoucher.claimed_date) : null],
+                                ['Booking location', viewVoucher.expense_booking_location],
+                                ['Nature of expense', viewVoucher.nature_of_expenses],
+                                ['Category', viewVoucher.jcc_category],
+                            ]} />
+                            {viewVoucher.description && (
+                                <div style={{ marginTop: '0.6rem' }}>
+                                    <div className="text-muted" style={{ fontSize: '0.72rem', textTransform: 'uppercase' }}>Description / Purpose</div>
+                                    <div style={{ fontSize: '0.86rem' }}>{viewVoucher.description}</div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="voucher-modal-panel" style={{ marginTop: '0.75rem' }}>
+                            <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>Invoice &amp; amounts</div>
+                            <ViewGrid rows={[
+                                ['Supplier', viewVoucher.supplier],
+                                ['Invoice no.', viewVoucher.invoice_number],
+                                ['Invoice date', viewVoucher.invoice_date ? formatDate(viewVoucher.invoice_date) : null],
+                                ['PO number', viewVoucher.po_number],
+                                ['Buyer', viewVoucher.buyer_name],
+                                ['Buyer email', viewVoucher.buyer_email],
+                                ['Basic amount', viewVoucher.basic_amount != null ? `₹${Number(viewVoucher.basic_amount).toLocaleString('en-IN')}` : null],
+                                ['GST rate', viewVoucher.gst_rate != null ? `${viewVoucher.gst_rate}%` : null],
+                                /* Gross is what is payable and what consumes the PO budget, so it
+                                   is the figure a reader is checking against. */
+                                ['Gross amount', viewVoucher.gross_amount != null ? `₹${Number(viewVoucher.gross_amount).toLocaleString('en-IN')}` : null],
+                            ]} />
+                        </div>
+
+                        {(viewVoucher.project_code || viewVoucher.project_name || (viewVoucher.materials || []).length > 0) && (
+                            <div className="voucher-modal-panel" style={{ marginTop: '0.75rem' }}>
+                                <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>Project details</div>
+                                <ViewGrid rows={[
+                                    ['Project code', viewVoucher.project_code],
+                                    ['Project name', viewVoucher.project_name],
+                                    ['Project amount', viewVoucher.project_amount != null && viewVoucher.project_amount !== ''
+                                        ? `₹${Number(viewVoucher.project_amount).toLocaleString('en-IN')}` : null],
+                                ]} />
+                                {(viewVoucher.materials || []).length > 0 && (
+                                    <div className="table-container" style={{ marginTop: '0.6rem' }}>
+                                        <table className="table table-compact">
+                                            <thead>
+                                                <tr><th>Description</th><th>Qty</th><th style={{ textAlign: 'right' }}>Amount</th><th>Project</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {viewVoucher.materials.map((m) => (
+                                                    <tr key={m.id}>
+                                                        <td>{m.description_of_material || '—'}</td>
+                                                        <td>{m.quantity ?? '—'}</td>
+                                                        <td style={{ textAlign: 'right' }}>
+                                                            {m.amount != null && m.amount !== '' ? `₹${Number(m.amount).toLocaleString('en-IN')}` : '—'}
+                                                        </td>
+                                                        <td>{[m.project_code, m.project_name].filter(Boolean).join(' · ') || '—'}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="voucher-modal-panel" style={{ marginTop: '0.75rem' }}>
+                            <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>Approvals</div>
+                            <ViewGrid rows={[
+                                ['Approver 1', viewVoucher.approver1_name],
+                                ['Status', viewVoucher.approver1_status],
+                                ['Decided', viewVoucher.approver1_date ? formatDate(viewVoucher.approver1_date) : null],
+                                ['Approver 2', viewVoucher.approver2_name],
+                                ['Status', viewVoucher.approver2_status],
+                                ['Decided', viewVoucher.approver2_date ? formatDate(viewVoucher.approver2_date) : null],
+                            ]} />
+                            {viewVoucher.approver1_remark && (
+                                <div style={{ marginTop: '0.5rem', fontSize: '0.84rem' }}>
+                                    <strong>Approver 1 remark:</strong> {viewVoucher.approver1_remark}
+                                </div>
+                            )}
+                            {viewVoucher.approver2_remark && (
+                                <div style={{ marginTop: '0.3rem', fontSize: '0.84rem' }}>
+                                    <strong>Approver 2 remark:</strong> {viewVoucher.approver2_remark}
+                                </div>
+                            )}
+                            {/* Shown only when it happened — an empty "recalled" row on a claim
+                                that was never recalled is just noise. */}
+                            {viewVoucher.recalled_at && (
+                                <div style={{ marginTop: '0.5rem', fontSize: '0.84rem', color: '#B45309' }}>
+                                    <strong>Recalled</strong> by {viewVoucher.recalled_by || '—'} on {formatDate(viewVoucher.recalled_at)}
+                                    {viewVoucher.recall_reason ? ` — ${viewVoucher.recall_reason}` : ''}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* The buyer's response closes the loop on the claim, so it belongs
+                            in the full view — including what they objected to and what was
+                            changed in answer to it. */}
+                        <div className="voucher-modal-panel" style={{ marginTop: '0.75rem' }}>
+                            <div style={{ fontWeight: 700, marginBottom: '0.5rem' }}>Buyer acknowledgement</div>
+                            <ViewGrid rows={[
+                                ['Buyer', viewVoucher.buyer_name],
+                                ['Buyer email', viewVoucher.buyer_email],
+                                ['Response', buyerAckStyles[String(viewVoucher.buyer_ack_status || 'pending').toLowerCase()]?.label
+                                    || 'Awaiting buyer'],
+                                ['Responded by', viewVoucher.buyer_ack_by_name || viewVoucher.buyer_ack_by],
+                                ['Responded on', viewVoucher.buyer_ack_at ? formatDateTime(viewVoucher.buyer_ack_at) : null],
+                            ]} />
+
+                            {viewVoucher.buyer_ack_note && (
+                                <div style={{ marginTop: '0.6rem', background: '#FEE2E2', borderLeft: '4px solid #DC2626',
+                                              padding: '0.5rem 0.75rem', fontSize: '0.84rem' }}>
+                                    <strong>Issue reported by the buyer:</strong>
+                                    <div style={{ marginTop: '0.2rem' }}>{viewVoucher.buyer_ack_note}</div>
+                                </div>
+                            )}
+
+                            {String(viewVoucher.buyer_ack_status || 'pending').toLowerCase() === 'pending'
+                                && viewVoucher.prior_buyer_ack_note && (
+                                <div style={{ marginTop: '0.6rem', background: '#FEF3C7', borderLeft: '4px solid #F59E0B',
+                                              padding: '0.5rem 0.75rem', fontSize: '0.84rem' }}>
+                                    <strong>Issue the buyer raised before this was corrected:</strong>
+                                    <div style={{ marginTop: '0.2rem' }}>{viewVoucher.prior_buyer_ack_note}</div>
+                                </div>
+                            )}
+
+                            {/* What the last resubmission actually changed — the same derived
+                                diff the buyer is shown, so both sides read the same record. */}
+                            {parseCorrections(viewVoucher).length > 0 && (
+                                <div style={{ marginTop: '0.6rem' }}>
+                                    <div style={{ fontSize: '0.84rem', fontWeight: 600, marginBottom: '0.3rem' }}>
+                                        Corrections made
+                                        {viewVoucher.last_corrected_by ? ` by ${viewVoucher.last_corrected_by}` : ''}
+                                        {viewVoucher.last_corrected_at ? ` on ${formatDate(viewVoucher.last_corrected_at)}` : ''}
+                                    </div>
+                                    <div className="table-container">
+                                        <table className="table table-compact">
+                                            <thead>
+                                                <tr><th>Field</th><th>Was</th><th>Now</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {parseCorrections(viewVoucher).map((c) => (
+                                                    <tr key={c.label}>
+                                                        <td style={{ fontWeight: 600 }}>{c.label}</td>
+                                                        <td style={{ color: '#B91C1C', textDecoration: 'line-through' }}>{c.from}</td>
+                                                        <td style={{ color: '#15803D', fontWeight: 600 }}>{c.to}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Says whether an invoice is attached. Opening it needs an auth
+                            header, so it is not a plain link; the download lives on the
+                            claim form rather than being reinvented here. */}
+                        <div className="text-muted" style={{ marginTop: '0.75rem', fontSize: '0.8rem' }}>
+                            {viewVoucher.attachment_path ? 'Invoice attached' : 'No invoice attached'}
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {paymentLogModal && (
                 <div className="voucher-modal-backdrop">
                     <div className="voucher-modal voucher-modal-lg">
@@ -766,7 +1119,7 @@ const VoucherHistoryPage = () => {
                                     <div className="voucher-modal-log-head">
                                         <div><strong>Supplier:</strong> {paymentLogData?.voucher?.supplier || '-'}</div>
                                         <div><strong>Invoice:</strong> {paymentLogData?.voucher?.invoice_number || '-'}</div>
-                                        <div><strong>Amount:</strong> ₹{Number.parseFloat(paymentLogData?.voucher?.basic_amount || 0).toLocaleString()}</div>
+                                        <div><strong>Amount:</strong> ₹{Number.parseFloat(paymentLogData?.voucher?.gross_amount || paymentLogData?.voucher?.basic_amount || 0).toLocaleString()}</div>
                                         <div><strong>Current:</strong> {renderPaymentBadge(paymentLogData?.voucher?.payment_status)}</div>
                                     </div>
                                 </div>
@@ -1033,6 +1386,41 @@ const VoucherHistoryPage = () => {
                                 />
                             </div>
                         </div>
+
+                        {/* Only on a resubmit: responding to an approver's query goes to a
+                            different endpoint, which takes no file. */}
+                        {resubmitMode !== 'respond' && (
+                            <div className="voucher-modal-grid" style={{ marginBottom: '2rem' }}>
+                                <div className="input-group">
+                                    <label className="input-label">Project Code</label>
+                                    <input
+                                        type="text"
+                                        value={resubmitData.project_code}
+                                        onChange={(e) => setResubmitData({ ...resubmitData, project_code: e.target.value })}
+                                        className="input-field"
+                                    />
+                                </div>
+                                <div className="input-group">
+                                    <label className="input-label">Replace Invoice</label>
+                                    <input
+                                        type="file"
+                                        accept="application/pdf,image/jpeg,image/jpg,image/png"
+                                        onChange={(e) => setResubmitData({ ...resubmitData, attachment: e.target.files?.[0] || null })}
+                                        className="input-field"
+                                    />
+                                    {/* Says what leaving it empty does — otherwise a claim
+                                        recalled to fix an amount looks like it needs the
+                                        invoice uploading all over again. */}
+                                    <small className="text-muted" style={{ fontSize: '0.76rem' }}>
+                                        {resubmitData.attachment
+                                            ? `Replacing with ${resubmitData.attachment.name}`
+                                            : resubmitVoucher?.attachment_path
+                                                ? 'Leave empty to keep the current invoice'
+                                                : 'No invoice attached yet'}
+                                    </small>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="voucher-modal-actions">
                             <button

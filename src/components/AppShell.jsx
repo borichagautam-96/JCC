@@ -21,6 +21,7 @@ const pageTitleMap = {
   '/assigned-invoices': 'Assigned Invoices',
   '/create-voucher': 'Create Request',
   '/voucher-history': 'Claim History',
+  '/my-pos': 'My Purchase Orders',
   '/job-creation': 'Create Printing Job',
   '/job-edit': 'Edit Printing Request',
   '/job-history': 'My Printing Jobs',
@@ -60,7 +61,21 @@ const resolvePageTitle = (pathname) => {
 
 const AppShell = ({ user, children }) => {
   const location = useLocation();
-  const [isSidebarOpen, setIsSidebarOpen] = React.useState(true);
+  // The sidebar is a fixed 18rem. On a 1280px laptop that is 22% of the screen
+  // gone before any content is drawn, which is what pushes wide tables into
+  // clipping. Start collapsed on narrow screens, and remember whatever the user
+  // chooses so the decision is theirs from then on.
+  const [isSidebarOpen, setIsSidebarOpen] = React.useState(() => {
+    try {
+      const saved = localStorage.getItem('sidebar_open');
+      if (saved !== null) return saved === 'true';
+    } catch { /* storage unavailable — fall through to the width rule */ }
+    return typeof window === 'undefined' ? true : window.innerWidth >= 1440;
+  });
+
+  React.useEffect(() => {
+    try { localStorage.setItem('sidebar_open', String(isSidebarOpen)); } catch { /* ignore */ }
+  }, [isSidebarOpen]);
   const [isTeamOpen, setIsTeamOpen] = React.useState(false);
 
   const globalFooter = (

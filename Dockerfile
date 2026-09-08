@@ -96,12 +96,17 @@ COPY uploads ./uploads
 COPY .env /app/.env
 
 # ── CRITICAL: Patch .env for container runtime ────────────────────────────────
-# The .env file has PORT=8032 (dev setting) and APP_BASE_URL pointing to localhost:8032.
-# Inside the container the server MUST bind to port 8033 (the EXPOSE port).
-# Without this patch, Node.js reads PORT=8032 from .env and binds there,
-# but Docker maps host→8033→container:8033 where NOTHING is listening → ERR_EMPTY_RESPONSE.
+# The .env file has PORT=8032 (dev setting). Inside the container the server MUST
+# bind to port 8033 (the EXPOSE port). Without this patch, Node.js reads PORT=8032
+# from .env and binds there, but Docker maps host→8033→container:8033 where NOTHING
+# is listening → ERR_EMPTY_RESPONSE.
+#
+# APP_BASE_URL is deliberately NOT patched here. It is the address people type into
+# their browser, not an address inside the container — pinning it to localhost made
+# every emailed approval link point at the recipient's own machine. It is stripped
+# from .env instead, so the value passed by docker-compose / `docker run -e` wins.
 RUN sed -i 's/^PORT=.*/PORT=8033/' /app/.env \
-    && sed -i 's|^APP_BASE_URL=.*|APP_BASE_URL=http://localhost:8033|' /app/.env
+    && sed -i '/^APP_BASE_URL=/d' /app/.env
 
 
 # Create required runtime directories
@@ -128,5 +133,8 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
 # ── CRITICAL PORT FIX ─────────────────────────────────────────────────────────
 # Node.js --env-file overrides Docker ENV variables — .env PORT=8032 wins over
 # ENV PORT=8033. Fix: patch .env at container STARTUP so node reads PORT=8033.
-CMD ["sh", "-c", "if [ ! -s /app/data/database.db ]; then echo 'First run: seeding database (users/vendors/POs)...'; cp /app/seed/database.db /app/data/database.db; fi; sed -i 's/^PORT=.*/PORT=8033/' /app/.env && sed -i 's|^APP_BASE_URL=.*|APP_BASE_URL=http://localhost:8033|' /app/.env && node --env-file=/app/.env /app/server/index.js"]
+# APP_BASE_URL is removed from .env rather than rewritten, because --env-file wins
+# over Docker ENV: leaving any value in the file would silently beat the one the
+# operator set with -e / docker-compose, which is exactly the bug this fixes.
+CMD ["sh", "-c", "if [ ! -s /app/data/database.db ]; then echo 'First run: seeding database (users/vendors/POs)...'; cp /app/seed/database.db /app/data/database.db; fi; sed -i 's/^PORT=.*/PORT=8033/' /app/.env && sed -i '/^APP_BASE_URL=/d' /app/.env && if [ -z \"$APP_BASE_URL\" ]; then echo 'WARNING: APP_BASE_URL is not set. Emailed approval links will not work. Set it in docker-compose.yml to the address users reach this server on.'; fi && node --env-file=/app/.env /app/server/index.js"]
 

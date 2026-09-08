@@ -236,6 +236,19 @@ const CoordinatorPage = () => {
         }
     };
 
+    // Confirms the approval landed and says what happens next. An approver who sees
+    // a row vanish has no way to tell a success from a silent failure.
+    const showApprovedDialog = async (label, result) => {
+        const finished = result?.level === 2;
+        await dialog.alert(
+            finished
+                ? `${label} is now fully approved.\n\n`
+                  + 'The claimant and the buyer have been notified, and the JCC PDF has been sent to the buyer.'
+                : `${label} has been approved.\n\n`
+                  + `It has moved to ${result?.nextApprover || 'the final approver'} for final approval.`,
+            { title: finished ? 'Fully approved' : 'Approved', variant: 'success' });
+    };
+
     const handleApproveVoucher = async (voucherId, remarkOverride) => {
         if (isApproving) return;
         setIsApproving(true);
@@ -285,15 +298,24 @@ const CoordinatorPage = () => {
                 setVouchers(prev => prev.filter(v => v.id !== voucherId));
                 closeVoucherModal();
                 fetchPendingData();
-            } else {
-                let errMsg = 'Failed to approve claim';
-                try { const d = await response.json(); errMsg = d.error || errMsg; } catch (_) {}
-                alert(errMsg);
+                // Which level was approved decides what happens next, so the caller
+                // can tell the approver whether it moved on or is finished.
+                return {
+                    ok: true,
+                    level: liveVoucher?.status === 'pending_approval_1' ? 1 : 2,
+                    nextApprover: liveVoucher?.approver2_name || null,
+                };
             }
+
+            let errMsg = 'Failed to approve claim';
+            try { const d = await response.json(); errMsg = d.error || errMsg; } catch (_) {}
+            alert(errMsg);
+            return { ok: false };
         } catch (error) {
             console.error('Error approving claim:', error);
             setIsApproving(false);
             alert('Failed to approve claim: ' + (error?.message || 'Network error'));
+            return { ok: false };
         }
     };
 
@@ -533,7 +555,7 @@ const CoordinatorPage = () => {
                                         </div>
                                         <div className="flex justify-between pa-row">
                                             <span className="pa-label" style={{ color: 'var(--text-muted)' }}>Amount:</span>
-                                            <strong className="pa-value pa-amount" style={{ color: '#0066CC', fontSize: '1.1rem' }}>₹{parseFloat(voucher.basic_amount || 0).toLocaleString()}</strong>
+                                            <strong className="pa-value pa-amount" style={{ color: '#0066CC', fontSize: '1.1rem' }}>₹{parseFloat(voucher.gross_amount || voucher.basic_amount || 0).toLocaleString()}</strong>
                                         </div>
                                         <div className="flex justify-between pa-row">
                                             <span className="pa-label" style={{ color: 'var(--text-muted)' }}>PO No.:</span>
@@ -580,9 +602,12 @@ const CoordinatorPage = () => {
                                                     // handleApproveVoucher is called with the same arguments as before.
                                                     setApprovingId(voucher.id);
                                                     try {
-                                                        await handleApproveVoucher(voucher.id, 'Approved');
-                                                        setApprovedLabel(label);
-                                                        setTimeout(() => setApprovedLabel(null), 2200);
+                                                        const result = await handleApproveVoucher(voucher.id, 'Approved');
+                                                        if (result?.ok) {
+                                                            setApprovedLabel(label);
+                                                            setTimeout(() => setApprovedLabel(null), 2200);
+                                                            await showApprovedDialog(label, result);
+                                                        }
                                                     } finally {
                                                         setApprovingId(null);
                                                     }
@@ -653,7 +678,9 @@ const CoordinatorPage = () => {
                                                 {[
                                                     { label: 'Supplier', value: selectedVoucher.supplier || '—' },
                                                     { label: 'Invoice No.', value: selectedVoucher.invoice_number || '—' },
-                                                    { label: 'Amount', value: `₹${parseFloat(selectedVoucher.basic_amount || 0).toLocaleString()}`, highlight: true },
+                                                    // Both, so an approver can see the tax they are signing off.
+                                            { label: 'Basic Amount', value: `₹${parseFloat(selectedVoucher.basic_amount || 0).toLocaleString()}` },
+                                            { label: 'Gross Amount', value: `₹${parseFloat(selectedVoucher.gross_amount || selectedVoucher.basic_amount || 0).toLocaleString()}`, highlight: true },
                                                     { label: 'PO No.', value: selectedVoucher.po_number || 'N/A' },
                                                     { label: 'Requested By', value: selectedVoucher.user_name || '—' },
                                                     { label: 'Date', value: formatDate(selectedVoucher.created_at) },
@@ -803,7 +830,16 @@ const CoordinatorPage = () => {
                                             {isApproving ? '⏳ Processing...' : '✗ Reject Claim'}
                                         </button>
                                         <button
-                                            onClick={() => handleApproveVoucher(selectedVoucher.id)}
+                                            onClick={async () => {
+                                                // Same confirm-then-report flow as the quick action, so
+                                                // approving from the detail view behaves identically.
+                                                const label = selectedVoucher.jcc_number
+                                                    || `JCC${String(selectedVoucher.id).padStart(4, '0')}`;
+                                                const ok = await dialog.confirm(`Approve ${label}?`, { title: 'Approve Claim' });
+                                                if (!ok) return;
+                                                const result = await handleApproveVoucher(selectedVoucher.id);
+                                                if (result?.ok) await showApprovedDialog(label, result);
+                                            }}
                                             className="btn btn-success"
                                             disabled={isApproving}
                                             style={{ opacity: isApproving ? 0.6 : 1, cursor: isApproving ? 'not-allowed' : 'pointer' }}

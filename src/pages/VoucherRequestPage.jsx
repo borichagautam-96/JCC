@@ -795,7 +795,7 @@ const VoucherRequestPage = () => {
                 await dialog.alert(
                     `PO Number: ${budget.poNumber}\n` +
                     `Total Budget: ${fmt(budget.totalAmount)}\n` +
-                    `Amount Used: ${fmt(budget.usedAmount)}\n` +
+                    `Gross Amount Used: ${fmt(budget.usedAmount)}\n` +
                     `Overspent by: ${fmt(Math.abs(budget.remainingAmount))}\n` +
                     `Utilization: ${budget.utilizationPercent}%\n\n` +
                     `This PO has exceeded its approved budget and cannot be used for new claims.`,
@@ -812,7 +812,7 @@ const VoucherRequestPage = () => {
                 await dialog.alert(
                     `PO Number: ${budget.poNumber}\n` +
                     `Total Budget: ${fmt(budget.totalAmount)}\n` +
-                    `Amount Used: ${fmt(budget.usedAmount)}\n` +
+                    `Gross Amount Used: ${fmt(budget.usedAmount)}\n` +
                     `Remaining: ${fmt(budget.remainingAmount)}\n` +
                     `Utilization: ${budget.utilizationPercent}%\n\n` +
                     `This PO is approaching its budget limit. Please verify the claim amount before submitting.`,
@@ -950,7 +950,10 @@ const VoucherRequestPage = () => {
             const selectedPoNumber = String(formData.poNumber || '').trim();
             if (selectedPoNumber) {
                 const fmt = (n) => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
-                const claimAmt = basicAmount; // already parsed above
+                // Gross, matching what the PO budget now counts as consumed. Comparing a
+                // basic claim against a gross running total understates the incoming claim
+                // by its GST and lets one through that takes the PO over.
+                const claimAmt = grossAmount || basicAmount;
 
                 // Layer 1 — synchronous check against already-loaded poBudgetMap
                 const syncBudget = poBudgetMap[normalizePoNumber(selectedPoNumber)];
@@ -964,7 +967,7 @@ const VoucherRequestPage = () => {
                             `You cannot submit this claim.\n\n` +
                             `PO Number: ${selectedPoNumber}\n` +
                             `Total Budget: ${fmt(syncBudget.totalAmount)}\n` +
-                            `Already Used: ${fmt(syncBudget.usedAmount)}\n` +
+                            `Already Used (gross): ${fmt(syncBudget.usedAmount)}\n` +
                             `Remaining: ${fmt(syncBudget.remainingAmount)}\n` +
                             (claimAmt > 0 ? `This Claim Amount: ${fmt(claimAmt)}\n` : '') +
                             `\nThis PO ${syncBudget.isExceeded ? 'has exceeded' : 'would exceed'} its approved budget by ${fmt(overBy)}.\nPlease select a different PO.`,
@@ -998,7 +1001,7 @@ const VoucherRequestPage = () => {
                                 `You cannot submit this claim.\n\n` +
                                 `PO Number: ${budget.poNumber}\n` +
                                 `Total Budget: ${fmt(budget.totalAmount)}\n` +
-                                `Already Used: ${fmt(budget.usedAmount)}\n` +
+                                `Already Used (gross): ${fmt(budget.usedAmount)}\n` +
                                 `Remaining Budget: ${fmt(budget.remainingAmount)}\n` +
                                 (claimAmt > 0 ? `This Claim Amount: ${fmt(claimAmt)}\n` : '') +
                                 `\nThis PO ${budget.isExceeded ? 'has exceeded' : 'would exceed'} its approved budget by ${fmt(overBy)}.\nPlease select a different PO.`;

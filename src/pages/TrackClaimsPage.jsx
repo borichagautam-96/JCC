@@ -114,7 +114,7 @@ const TrackClaimsPage = () => {
                         <div style={{ fontWeight: 700, color: '#0066CC' }}>{jccId(v)}</div>
                         <div style={{ fontSize: '0.85rem', color: 'var(--text-body)' }}>{v.supplier || '—'}</div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            Inv {v.invoice_number || '—'} · ₹{Number.parseFloat(v.basic_amount || 0).toLocaleString('en-IN')}
+                            Inv {v.invoice_number || '—'} · ₹{Number.parseFloat(v.gross_amount || v.basic_amount || 0).toLocaleString('en-IN')}
                         </div>
                     </div>
                     <span className="badge" style={{

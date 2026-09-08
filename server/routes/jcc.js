@@ -179,6 +179,18 @@ const canViewVoucher = (req, voucher) => {
   const name = String(req.user.name || '').trim().toLowerCase();
   if (String(voucher.approver1_name || '').trim().toLowerCase() === name
     || String(voucher.approver2_name || '').trim().toLowerCase() === name) return true;
+  // A buyer may read a claim booked against a PO they own — that is the whole basis of
+  // their access, and it is what lets them download the JCC PDF they were emailed.
+  // Scoped by the PO, never by the role alone, so one buyer cannot read another's.
+  if (String(req.user.role || '').toLowerCase() === 'buyer' && voucher.po_number) {
+    const owns = db.prepare(
+      `SELECT 1 FROM purchase_orders po
+         JOIN users u ON LOWER(TRIM(u.email)) = LOWER(TRIM(COALESCE(po.buyer_email, '')))
+        WHERE u.id = ? AND LOWER(TRIM(po.po_number)) = LOWER(TRIM(?)) LIMIT 1`
+    ).get(req.user.id, voucher.po_number);
+    if (owns) return true;
+  }
+
   // An out-of-office delegate acts for an approver, so they must be able to read what
   // they are being asked to approve.
   const assigned = [voucher.approver1_name, voucher.approver2_name]
@@ -218,7 +230,7 @@ export const deriveGstRate = (basic, gross) => {
 
 // Department codes cost may be booked against. Mirrors src/constants/departments.js —
 // the server must not trust whatever the form posts, since this routes real money.
-const VALID_DEPARTMENT_CODES = ['3559', '3998'];
+export const VALID_DEPARTMENT_CODES = ['3559', '3988'];
 
 export const parseVoucherMaterials = (body) => {
   const normalizeMaterial = (item = {}) => ({
@@ -952,7 +964,7 @@ const createVoucherPdfArtifact = async (voucherId) => {
 
   // What the initiator actually chose wins. The name-based derivation below is only a
   // fallback for vouchers raised before the field existed — it cannot tell 3559 from
-  // 3998, because both belong to the same department, so it must never override a
+  // 3988, because both belong to the same department, so it must never override a
   // recorded choice.
   const deptCode = (() => {
     const stored = String(voucher.department_code || '').trim();
@@ -1615,10 +1627,12 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
     if (poNumber) {
       const poRow = db.prepare(`SELECT CAST(total_budget AS REAL) as totalBudget FROM purchase_orders WHERE po_number = ? AND status != 'closed' LIMIT 1`).get(poNumber);
       if (poRow) {
-        const usedRow = db.prepare(`SELECT COALESCE(SUM(CAST(basic_amount AS REAL)), 0) as usedAmount FROM voucher_requests WHERE po_number = ? AND status != 'rejected'`).get(poNumber);
+        // Gross on both sides — the running total here and thisClaimAmount below.
+        // Counting basic would let a claim through whose GST takes the PO over.
+        const usedRow = db.prepare(`SELECT COALESCE(SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)), 0) as usedAmount FROM voucher_requests WHERE po_number = ? AND status != 'rejected'`).get(poNumber);
         const totalBudget = poRow.totalBudget || 0;
         const usedAmount = usedRow?.usedAmount || 0;
-        const thisClaimAmount = parseFloat(basicAmount) || 0;
+        const thisClaimAmount = parseFloat(grossAmount) || parseFloat(basicAmount) || 0;
         // Block if already exceeded OR if this claim would push it over
         if (totalBudget > 0 && (usedAmount >= totalBudget || (usedAmount + thisClaimAmount) > totalBudget)) {
           const remaining = totalBudget - usedAmount;
@@ -1983,7 +1997,7 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
         `).run(
           approver1User.id,
           'New JCC Pending Your Approval',
-          `JCC ${voucherData.voucherRequestId} from ${creatorName} (${supplier}, ₹${basicAmount}) requires your Level 1 approval.`,
+          `JCC ${voucherData.voucherRequestId} from ${creatorName} (${supplier}, ₹${grossAmount || basicAmount}) requires your Level 1 approval.`,
           'warning'
         );
       }
@@ -1996,7 +2010,7 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
         `).run(
           approver2User.id,
           'New JCC — Final Approval Will Be Required',
-          `JCC ${voucherData.voucherRequestId} from ${creatorName} (${supplier}, ₹${basicAmount}) will need your final approval after Level 1.`,
+          `JCC ${voucherData.voucherRequestId} from ${creatorName} (${supplier}, ₹${grossAmount || basicAmount}) will need your final approval after Level 1.`,
           'info'
         );
       }
@@ -2020,7 +2034,7 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
 // Get voucher attachment file
 router.get('/voucher-file/:id', authenticateToken, (req, res) => {
   try {
-    const voucher = db.prepare('SELECT user_id, attachment_path, approver1_name, approver2_name FROM voucher_requests WHERE id = ?').get(req.params.id);
+    const voucher = db.prepare('SELECT user_id, attachment_path, approver1_name, approver2_name, po_number, invoice_number FROM voucher_requests WHERE id = ?').get(req.params.id);
 
     if (!voucher || !voucher.attachment_path) {
       return res.status(404).json({ error: 'File not found' });
@@ -2046,7 +2060,10 @@ router.get('/voucher-file/:id', authenticateToken, (req, res) => {
 // Download JCC PDF for approved voucher (authenticated users)
 router.get(['/download-jcc-pdf/:id', '/voucher/:id/pdf', '/vouchers/:id/pdf'], authenticateToken, async (req, res) => {
   try {
-    const voucher = db.prepare('SELECT user_id, approver1_name, approver2_name FROM voucher_requests WHERE id = ?').get(req.params.id);
+    // po_number is selected because canViewVoucher needs it to decide whether a BUYER
+    // owns the PO this claim is booked against. Without it the buyer check silently
+    // never matches and every buyer download 403s.
+    const voucher = db.prepare('SELECT user_id, approver1_name, approver2_name, po_number FROM voucher_requests WHERE id = ?').get(req.params.id);
     if (!voucher) {
       return res.status(404).json({ error: 'Voucher not found' });
     }
@@ -2382,9 +2399,13 @@ router.get('/vouchers', authenticateToken, (req, res) => {
     // something done to somebody's account, which is the worst possible failure for a
     // financial record.
     const SELECT_VOUCHER = `
-        SELECT v.*, COALESCE(u.name, v.claimed_by, 'Unknown user') as user_name
+        SELECT v.*, COALESCE(u.name, v.claimed_by, 'Unknown user') as user_name,
+               -- The buyer's name as it stands NOW, falling back to the name recorded
+               -- at the time for rows written before buyer_ack_by_id existed.
+               COALESCE(ab.name, v.buyer_ack_by) AS buyer_ack_by_name
         FROM voucher_requests v
-        LEFT JOIN users u ON v.user_id = u.id`;
+        LEFT JOIN users u ON v.user_id = u.id
+        LEFT JOIN users ab ON ab.id = v.buyer_ack_by_id`;
 
     if (req.user.role === 'admin' || req.user.role === 'coordinator') {
       vouchers = db.prepare(`${SELECT_VOUCHER} ORDER BY v.created_at DESC`).all();
@@ -2429,9 +2450,12 @@ router.get('/vouchers/:id', authenticateToken, (req, res) => {
   try {
     const voucherId = req.params.id;
     const voucher = db.prepare(`
-      SELECT v.*, COALESCE(u.name, v.claimed_by, 'Unknown user') as user_name
+      SELECT v.*, COALESCE(u.name, v.claimed_by, 'Unknown user') as user_name,
+             -- Current name, so a rename is reflected here too.
+             COALESCE(ab.name, v.buyer_ack_by) AS buyer_ack_by_name
       FROM voucher_requests v
       LEFT JOIN users u ON v.user_id = u.id
+      LEFT JOIN users ab ON ab.id = v.buyer_ack_by_id
       WHERE v.id = ?
     `).get(voucherId);
 
@@ -2446,7 +2470,14 @@ router.get('/vouchers/:id', authenticateToken, (req, res) => {
       return res.status(403).json({ error: 'Not authorized to view this voucher' });
     }
 
-    res.json(voucher);
+    // The project-detail lines the claimant entered. Part of what they filled in, so a
+    // "view the whole claim" screen is incomplete without them.
+    const materials = db.prepare(
+      `SELECT id, description_of_material, quantity, amount, project_code, project_name
+         FROM voucher_materials WHERE voucher_id = ? ORDER BY id`
+    ).all(voucher.id);
+
+    res.json({ ...voucher, materials });
   } catch (error) {
     console.error('Error fetching voucher:', error);
     res.status(500).json({ error: 'Failed to fetch voucher' });
@@ -2534,7 +2565,7 @@ router.get('/vouchers/:id/payment-log', authenticateToken, (req, res) => {
   try {
     const voucherId = req.params.id;
     const voucher = db.prepare(`
-      SELECT id, supplier, invoice_number, basic_amount, status, payment_status,
+      SELECT id, supplier, invoice_number, basic_amount, gross_amount, status, payment_status,
              payment_reference, payment_remarks, payment_submitted_at, payment_initiated_at,
              payment_debited_at, payment_settled_at, payment_failed_at, payment_reversed_at,
              supplier_ack_status, supplier_ack_email, supplier_ack_sent_at,
@@ -3159,10 +3190,10 @@ router.post('/reject-level-2/:id', authenticateToken, authorizeRoles('final_appr
 });
 
 // Resubmit rejected voucher
-router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
+router.post('/vouchers/:id/resubmit', authenticateToken, upload.single('attachment'), (req, res) => {
   try {
     const voucherId = req.params.id;
-    const { description, gross_amount, basic_amount, po_number, invoice_number } = req.body;
+    const { description, gross_amount, basic_amount, po_number, invoice_number, project_code } = req.body;
 
     // Verify ownership and status
     const voucher = db.prepare('SELECT * FROM voucher_requests WHERE id = ?').get(voucherId);
@@ -3185,6 +3216,18 @@ router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
     if (!poCheck.ok) return res.status(400).json({ error: poCheck.error });
     const resolvedPo = poCheck.poNumber;
 
+    // Worked out here, while `voucher` still holds the pre-edit values.
+    const corrections = describeVoucherChanges(voucher, {
+      gross_amount: gross_amount || voucher.gross_amount,
+      basic_amount: basic_amount || voucher.basic_amount,
+      invoice_number: invoice_number || voucher.invoice_number,
+      po_number: resolvedPo,
+      project_code: project_code !== undefined ? (String(project_code).trim() || null) : voucher.project_code,
+      description,
+      attachmentReplaced: Boolean(req.file),
+    });
+    const correctionSummary = corrections.length ? JSON.stringify(corrections) : null;
+
     // Update voucher and reset approval status
     db.prepare(`
       UPDATE voucher_requests SET
@@ -3196,6 +3239,11 @@ router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
         gst_rate = ?,
         po_number = ?,
         invoice_number = ?,
+        project_code = ?,
+        -- Only replaced when a new file was actually uploaded. COALESCE on the bind
+        -- value would not do: an empty upload must leave the existing invoice in place,
+        -- not blank it.
+        attachment_path = COALESCE(?, attachment_path),
         payment_status = 'awaiting_approval',
         payment_reference = NULL,
         payment_remarks = NULL,
@@ -3214,6 +3262,29 @@ router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
         approver2_date = NULL,
         current_approval_level = 1,
         approval_nonce = COALESCE(approval_nonce, 0) + 1,
+        -- A buyer's raised issue describes the OLD version of this claim. Now that it
+        -- has been corrected and is going back for approval, their response is cleared
+        -- so they are asked again once it is re-approved. A confirmed receipt is left
+        -- alone: it refers to a claim that was already accepted.
+        buyer_ack_status = CASE WHEN LOWER(COALESCE(buyer_ack_status, 'pending')) = 'issue_raised'
+                                THEN 'pending' ELSE buyer_ack_status END,
+        buyer_ack_at = CASE WHEN LOWER(COALESCE(buyer_ack_status, 'pending')) = 'issue_raised'
+                            THEN NULL ELSE buyer_ack_at END,
+        buyer_ack_by = CASE WHEN LOWER(COALESCE(buyer_ack_status, 'pending')) = 'issue_raised'
+                            THEN NULL ELSE buyer_ack_by END,
+        buyer_ack_by_id = CASE WHEN LOWER(COALESCE(buyer_ack_status, 'pending')) = 'issue_raised'
+                               THEN NULL ELSE buyer_ack_by_id END,
+        -- The note is kept as prior_buyer_ack_note so the buyer can see what they
+        -- originally reported when they are asked to check the corrected claim.
+        prior_buyer_ack_note = CASE WHEN LOWER(COALESCE(buyer_ack_status, 'pending')) = 'issue_raised'
+                                    THEN buyer_ack_note ELSE prior_buyer_ack_note END,
+        -- What this resubmission actually changed, so the buyer can see it on screen
+        -- and not only in the email.
+        last_correction_summary = ?,
+        last_corrected_at = datetime('now'),
+        last_corrected_by = ?,
+        buyer_ack_note = CASE WHEN LOWER(COALESCE(buyer_ack_status, 'pending')) = 'issue_raised'
+                              THEN NULL ELSE buyer_ack_note END,
         created_at = datetime('now') -- Optional: Update timestamp to now
       WHERE id = ?
     `).run(
@@ -3223,8 +3294,29 @@ router.post('/vouchers/:id/resubmit', authenticateToken, (req, res) => {
       deriveGstRate(basic_amount || voucher.basic_amount, gross_amount || voucher.gross_amount),
       resolvedPo,
       invoice_number || voucher.invoice_number,
+      // Blank clears the field; undefined (not sent) keeps what is there.
+      project_code !== undefined ? (String(project_code).trim() || null) : voucher.project_code,
+      // NULL when no file was uploaded, which the COALESCE above reads as "keep".
+      req.file ? req.file.filename : null,
+      // These two match the last_correction_summary / last_corrected_by placeholders,
+      // which sit after attachment_path in the statement above.
+      correctionSummary,
+      req.user.name,
       voucherId
     );
+
+    // The superseded invoice is removed only after the row points at the new one, so a
+    // failed update can never leave the claim referencing a file that is gone.
+    if (req.file && voucher.attachment_path && voucher.attachment_path !== req.file.filename) {
+      const old = path.join(__dirname, '../../uploads/vouchers', path.basename(voucher.attachment_path));
+      fs.unlink(old, (err) => { if (err && err.code !== 'ENOENT') console.error('[resubmit] old attachment:', err.message); });
+    }
+
+    // The buyer raised the issue, so the buyer is told it has been acted on. Without
+    // this they would only discover the correction by chance, next time they looked.
+    if (String(voucher.buyer_ack_status || '').toLowerCase() === 'issue_raised') {
+      notifyBuyerIssueAddressed(voucher, req.user.name, corrections);
+    }
 
     res.json({ message: 'Voucher resubmitted successfully' });
   } catch (error) {
@@ -3252,6 +3344,18 @@ router.post('/vouchers/:id/recall', authenticateToken, (req, res) => {
     // Can recall while the claim is still in the pipeline or already approved.
     if (!['pending_approval_1', 'pending_approval_2', 'approved'].includes(voucher.status)) {
       return res.status(400).json({ error: `A ${voucher.status} claim cannot be recalled` });
+    }
+
+    // One recall per claim. A recall wipes both approvals and sends the claim round the
+    // chain again, so repeated recalls let a claimant keep pulling back and re-editing a
+    // claim that approvers have already signed — the approval history stops meaning
+    // anything. recalled_at is set on the first recall and never cleared by resubmission,
+    // so it is the record that one has already been used.
+    if (voucher.recalled_at) {
+      return res.status(400).json({
+        error: 'This claim has already been recalled once. Ask an approver to return it '
+             + 'if it still needs changes.',
+      });
     }
 
     const jccId = voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`;
@@ -3843,6 +3947,328 @@ const getActiveDelegatorsFor = (userId) => {
     WHERE delegate_id = ? AND date('now') BETWEEN from_date AND to_date
   `).all(userId);
 };
+
+// ── Buyer access ─────────────────────────────────────────────────────────────
+//
+// A buyer owns POs, not claims. Everything here is scoped by their EMAIL matching
+// purchase_orders.buyer_email — never by role alone — so one buyer can never see
+// another's spend. Admins are allowed through for support.
+//
+// Buyers get no approval rights. Their acknowledgement is a signal back to the
+// claimant, not a gate: the claim is already approved by the time they see it, and
+// blocking on their reply would let an unresponsive buyer freeze a payment.
+
+const isBuyer = (req) => String(req.user.role || '').toLowerCase() === 'buyer';
+
+/** The PO numbers this user is the named buyer for. Empty for everyone else. */
+const buyerPoNumbers = (email) => {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return [];
+  return db.prepare(
+    "SELECT po_number FROM purchase_orders WHERE LOWER(TRIM(COALESCE(buyer_email,''))) = ?"
+  ).all(e).map((r) => r.po_number);
+};
+
+// The buyer's own POs, with consumption. Same gross basis as the dashboard, so a buyer
+// and a coordinator looking at the same PO see the same number.
+router.get('/buyer/pos', authenticateToken, (req, res) => {
+  try {
+    if (!isBuyer(req) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Buyers only' });
+    }
+    const me = db.prepare('SELECT email FROM users WHERE id = ?').get(req.user.id);
+    const pos = db.prepare(`
+      SELECT po.po_number, po.vendor_name, po.buyer_name, po.buyer_email, po.po_date, po.status,
+             CAST(po.total_budget AS REAL) AS totalAmount,
+             COALESCE((
+               SELECT SUM(CAST(COALESCE(NULLIF(v.gross_amount, ''), v.basic_amount) AS REAL))
+                 FROM voucher_requests v
+                WHERE v.po_number = po.po_number AND v.status != 'rejected'
+             ), 0) AS usedAmount,
+             COALESCE((
+               SELECT COUNT(*) FROM voucher_requests v
+                WHERE v.po_number = po.po_number AND v.status != 'rejected'
+             ), 0) AS claimCount
+        FROM purchase_orders po
+       WHERE LOWER(TRIM(COALESCE(po.buyer_email, ''))) = LOWER(TRIM(?))
+       ORDER BY po.po_number
+    `).all(req.user.role === 'admin' ? String(req.query.email || me?.email || '') : (me?.email || ''));
+
+    res.json(pos.map((p) => ({
+      ...p,
+      remainingAmount: (p.totalAmount || 0) - (p.usedAmount || 0),
+      utilizationPercent: p.totalAmount > 0
+        ? Number(((p.usedAmount / p.totalAmount) * 100).toFixed(1)) : 0,
+    })));
+  } catch (error) {
+    console.error('Error fetching buyer POs:', error);
+    res.status(500).json({ error: 'Failed to fetch your purchase orders' });
+  }
+});
+
+// Claims booked against the buyer's POs. Read-only.
+router.get('/buyer/claims', authenticateToken, (req, res) => {
+  try {
+    if (!isBuyer(req) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Buyers only' });
+    }
+    const me = db.prepare('SELECT email FROM users WHERE id = ?').get(req.user.id);
+    const pos = buyerPoNumbers(req.user.role === 'admin' ? (req.query.email || me?.email) : me?.email);
+    if (!pos.length) return res.json([]);
+
+    const placeholders = pos.map(() => '?').join(',');
+    const claims = db.prepare(`
+      SELECT v.id, v.jcc_number, v.supplier, v.invoice_number, v.invoice_date,
+             v.basic_amount, v.gross_amount, v.po_number, v.status, v.created_at,
+             v.buyer_ack_status, v.buyer_ack_at, v.buyer_ack_by, v.buyer_ack_note,
+             v.prior_buyer_ack_note, v.last_correction_summary, v.last_corrected_at, v.last_corrected_by,
+             v.supplier_ack_status,
+             CASE WHEN COALESCE(TRIM(v.attachment_path), '') = '' THEN 0 ELSE 1 END AS has_invoice,
+             COALESCE(u.name, v.claimed_by, 'Unknown user') AS raised_by
+        FROM voucher_requests v
+        LEFT JOIN users u ON v.user_id = u.id
+       WHERE v.po_number IN (${placeholders})
+         AND v.status != 'rejected'
+       ORDER BY v.created_at DESC
+    `).all(...pos);
+
+    res.json(claims);
+  } catch (error) {
+    console.error('Error fetching buyer claims:', error);
+    res.status(500).json({ error: 'Failed to fetch claims on your POs' });
+  }
+});
+
+// The buyer's reply to the claimant: received, or something is wrong.
+// What actually changed on a resubmission, derived by comparing the stored row with
+// the incoming values. Derived rather than typed: a free-text "what I changed" box can
+// be left blank or be wrong, and the buyer needs to trust this.
+function describeVoucherChanges(before, after) {
+  const money = (v) => `Rs ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const plain = (v) => (v === null || v === undefined || String(v).trim() === '' ? '(blank)' : String(v).trim());
+  const sameText = (a, b) => plain(a).toLowerCase() === plain(b).toLowerCase();
+  const sameMoney = (a, b) => Math.round(Number(a || 0) * 100) === Math.round(Number(b || 0) * 100);
+
+  const fields = [
+    { label: 'Amount (gross)', a: before.gross_amount, b: after.gross_amount, money: true },
+    { label: 'Amount (basic)', a: before.basic_amount, b: after.basic_amount, money: true },
+    { label: 'Invoice number', a: before.invoice_number, b: after.invoice_number },
+    { label: 'PO number', a: before.po_number, b: after.po_number },
+    { label: 'Project code', a: before.project_code, b: after.project_code },
+    { label: 'Description', a: before.description, b: after.description },
+  ];
+
+  const changes = [];
+  for (const f of fields) {
+    const unchanged = f.money ? sameMoney(f.a, f.b) : sameText(f.a, f.b);
+    if (unchanged) continue;
+    const fmt = f.money ? money : plain;
+    changes.push({ label: f.label, from: fmt(f.a), to: fmt(f.b) });
+  }
+  if (after.attachmentReplaced) {
+    changes.push({ label: 'Supplier invoice', from: 'previous file', to: 'a new file was uploaded' });
+  }
+  return changes;
+}
+
+// Closes the loop on a buyer-reported issue. The buyer raised it, so the buyer is
+// told it has been acted on — otherwise the correction is invisible to them and the
+// claim just silently reappears asking for a response again.
+function notifyBuyerIssueAddressed(voucher, correctedBy, changes = []) {
+  const jccId = voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`;
+  const originalNote = String(voucher.buyer_ack_note || '').trim();
+
+  // Buyers are matched on the PO's buyer_email, the same rule that scopes their portal.
+  const buyer = db.prepare(
+    `SELECT u.id, u.email, u.name
+       FROM purchase_orders po
+       JOIN users u ON LOWER(TRIM(u.email)) = LOWER(TRIM(COALESCE(po.buyer_email, '')))
+      WHERE LOWER(TRIM(po.po_number)) = LOWER(TRIM(?))
+      LIMIT 1`
+  ).get(voucher.po_number || '');
+  if (!buyer) return;
+
+  try {
+    db.prepare(
+      'INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)'
+    ).run(
+      buyer.id,
+      'Your reported issue has been addressed',
+      `${jccId} — ${correctedBy} has corrected the claim and sent it back for approval. `
+        + (changes.length
+            ? `Changed: ${changes.map((c) => `${c.label} (${c.from} -> ${c.to})`).join('; ')}. `
+            : '')
+        + 'You will be asked to confirm it once it is approved again.',
+      'info'
+    );
+  } catch (e) { console.error('[buyer ack] resolve notification failed:', e); }
+
+  if (!buyer.email) return;
+  sendEmail(
+    buyer.email,
+    (payload) => ({
+      subject: `${payload.jccId} — the issue you reported has been corrected`,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937; line-height: 1.6;">
+          <p><strong>${escapeHtml(payload.correctedBy)}</strong> has corrected
+             <strong>${escapeHtml(payload.jccId)}</strong> and sent it back for approval.</p>
+          ${payload.originalNote
+            ? `<p style="background:#FEF3C7;border-left:4px solid #F59E0B;padding:10px 14px;margin:14px 0;"><strong>What you reported:</strong><br>${escapeHtml(payload.originalNote)}</p>`
+            : ''}
+          ${payload.changes && payload.changes.length
+            ? `<p style="margin:14px 0 6px;"><strong>What changed:</strong></p>
+               <table style="border-collapse:collapse;width:100%;margin:0 0 14px;font-size:14px;">
+                 <tr style="background:#F1F5F9;">
+                   <th style="padding:6px 10px;border:1px solid #e5e7eb;text-align:left;">Field</th>
+                   <th style="padding:6px 10px;border:1px solid #e5e7eb;text-align:left;">Was</th>
+                   <th style="padding:6px 10px;border:1px solid #e5e7eb;text-align:left;">Now</th>
+                 </tr>
+                 ${payload.changes.map((c) => `<tr>
+                   <td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>${escapeHtml(c.label)}</strong></td>
+                   <td style="padding:6px 10px;border:1px solid #e5e7eb;color:#B91C1C;text-decoration:line-through;">${escapeHtml(c.from)}</td>
+                   <td style="padding:6px 10px;border:1px solid #e5e7eb;color:#15803D;font-weight:600;">${escapeHtml(c.to)}</td>
+                 </tr>`).join('')}
+               </table>`
+            : '<p style="color:#64748B;">No field values changed &mdash; only the supporting paperwork or approvals.</p>'}
+          <p>Once it has been approved again it will reappear in
+             <strong>My Purchase Orders</strong> for you to confirm.</p>
+          <table style="border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px;">
+            <tr><td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>Supplier</strong></td><td style="padding:6px 10px;border:1px solid #e5e7eb;">${escapeHtml(payload.supplier)}</td></tr>
+            <tr><td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>PO Number</strong></td><td style="padding:6px 10px;border:1px solid #e5e7eb;">${escapeHtml(payload.poNumber)}</td></tr>
+            <tr><td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>Invoice</strong></td><td style="padding:6px 10px;border:1px solid #e5e7eb;">${escapeHtml(payload.invoiceNumber)}</td></tr>
+          </table>
+        </div>
+      `,
+    }),
+    [{
+      jccId, correctedBy: correctedBy || 'The claimant', originalNote, changes,
+      supplier: voucher.supplier || '-', poNumber: voucher.po_number || '-',
+      invoiceNumber: voucher.invoice_number || '-',
+    }],
+    { entityType: 'voucher_request', entityId: voucher.id, templateName: 'buyerIssueAddressed' }
+  ).catch((e) => console.error('[buyer ack] resolve email failed:', e));
+}
+
+router.post('/buyer/claims/:id/acknowledge', authenticateToken, (req, res) => {
+  try {
+    if (!isBuyer(req) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Buyers only' });
+    }
+    const voucher = db.prepare('SELECT * FROM voucher_requests WHERE id = ?').get(req.params.id);
+    if (!voucher) return res.status(404).json({ error: 'Claim not found' });
+
+    // Scoped by the PO, not by the role: a buyer may only acknowledge claims on POs
+    // they actually own.
+    const me = db.prepare('SELECT name, email FROM users WHERE id = ?').get(req.user.id);
+    const mine = buyerPoNumbers(me?.email).map((p) => String(p).toLowerCase());
+    if (req.user.role !== 'admin' && !mine.includes(String(voucher.po_number || '').toLowerCase())) {
+      return res.status(403).json({ error: 'This claim is not on one of your purchase orders' });
+    }
+
+    // Only a finally-approved claim reaches the buyer — that is when the PDF is emailed.
+    if (!['approved', 'processed'].includes(voucher.status)) {
+      return res.status(400).json({
+        error: `This claim is ${voucher.status}. Wait until it is approved before responding.`,
+      });
+    }
+
+    // A response is given once. Without this a buyer can flip a claim between
+    // "received" and "issue raised" indefinitely, and the claimant is notified
+    // and emailed every time — so the last one to arrive wins and the audit
+    // trail stops meaning anything.
+    const already = String(voucher.buyer_ack_status || 'pending').toLowerCase();
+    if (already !== 'pending') {
+      const givenOn = voucher.buyer_ack_at ? ` on ${String(voucher.buyer_ack_at).slice(0, 10)}` : '';
+      return res.status(409).json({
+        error: already === 'received'
+          ? `You already confirmed receipt of this claim${givenOn}. Contact the claimant directly if something has changed.`
+          : `You already reported an issue with this claim${givenOn}. Contact the claimant directly if something has changed.`,
+        buyer_ack_status: already,
+      });
+    }
+
+    const received = req.body?.received === true || req.body?.received === 'true';
+    const note = String(req.body?.note || '').trim();
+    // An issue with no description leaves the claimant nothing to act on.
+    if (!received && !note) {
+      return res.status(400).json({ error: 'Describe what is wrong with the JCC.' });
+    }
+    if (note && note.length > 1000) {
+      return res.status(400).json({ error: 'Keep the note under 1000 characters.' });
+    }
+
+    const status = received ? 'received' : 'issue_raised';
+    db.prepare(`
+      UPDATE voucher_requests
+         SET buyer_ack_status = ?, buyer_ack_at = datetime('now'),
+             buyer_ack_by = ?, buyer_ack_by_id = ?, buyer_ack_note = ?
+       WHERE id = ?
+    `).run(status, me?.name || req.user.name, req.user.id, note || null, voucher.id);
+
+    const jccId = voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`;
+    try {
+      db.prepare(
+        `INSERT INTO audit_logs (user_id, user_name, action, entity_type, entity_id, details)
+         VALUES (?, ?, ?, 'voucher_request', ?, ?)`
+      ).run(req.user.id, req.user.name, received ? 'BUYER_ACK_RECEIVED' : 'BUYER_ACK_ISSUE',
+            voucher.id, `${jccId}: ${received ? 'received and correct' : `issue raised — ${note}`}`);
+    } catch (e) { console.error('[buyer ack] audit failed:', e); }
+
+    // The point of the feature: the person who raised the claim hears back.
+    const buyerLabel = me?.name || req.user.name || 'The buyer';
+    try {
+      db.prepare(
+        'INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)'
+      ).run(
+        voucher.user_id,
+        received ? 'Buyer confirmed receipt' : 'Buyer reported an issue',
+        received
+          ? `${jccId} — ${buyerLabel} confirmed they received it and it is correct.`
+          : `${jccId} — ${buyerLabel} reported an issue: ${note}`,
+        received ? 'success' : 'warning'
+      );
+    } catch (e) { console.error('[buyer ack] notification failed:', e); }
+
+    // Emailed as well: the claimant may not be in the app, and an issue needs acting on.
+    const claimant = db.prepare('SELECT email FROM users WHERE id = ?').get(voucher.user_id);
+    if (claimant?.email) {
+      sendEmail(
+        claimant.email,
+        (payload) => ({
+          subject: payload.received
+            ? `${payload.jccId} received by the buyer`
+            : `Action needed: ${payload.jccId} — buyer reported an issue`,
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937; line-height: 1.6;">
+              <p><strong>${escapeHtml(payload.buyerName)}</strong> has responded to
+                 <strong>${escapeHtml(payload.jccId)}</strong>.</p>
+              ${payload.received
+                ? '<p style="background:#DCFCE7;border-left:4px solid #16A34A;padding:10px 14px;margin:14px 0;"><strong>Received and correct.</strong> No action needed.</p>'
+                : `<p style="background:#FEE2E2;border-left:4px solid #DC2626;padding:10px 14px;margin:14px 0;"><strong>Issue reported:</strong><br>${escapeHtml(payload.note)}</p>
+                   <p>Review the claim and recall it if it needs correcting.</p>`}
+              <table style="border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px;">
+                <tr><td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>Supplier</strong></td><td style="padding:6px 10px;border:1px solid #e5e7eb;">${escapeHtml(payload.supplier)}</td></tr>
+                <tr><td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>PO Number</strong></td><td style="padding:6px 10px;border:1px solid #e5e7eb;">${escapeHtml(payload.poNumber)}</td></tr>
+                <tr><td style="padding:6px 10px;border:1px solid #e5e7eb;"><strong>Invoice</strong></td><td style="padding:6px 10px;border:1px solid #e5e7eb;">${escapeHtml(payload.invoiceNumber)}</td></tr>
+              </table>
+            </div>
+          `,
+        }),
+        [{
+          jccId, buyerName: buyerLabel, received, note: note || '',
+          supplier: voucher.supplier || '-', poNumber: voucher.po_number || '-',
+          invoiceNumber: voucher.invoice_number || '-',
+        }],
+        { entityType: 'voucher_request', entityId: voucher.id, templateName: 'buyerAcknowledgement' }
+      ).catch((e) => console.error('[buyer ack] email failed:', e));
+    }
+
+    res.json({ status, message: received ? 'Marked as received.' : 'Issue reported to the claimant.' });
+  } catch (error) {
+    console.error('Error recording buyer acknowledgement:', error);
+    res.status(500).json({ error: 'Failed to record your response' });
+  }
+});
 
 // ─── Drafts ───────────────────────────────────────────────────────────────────
 // Save (create or update) a draft. Body: { id?, title?, formData }

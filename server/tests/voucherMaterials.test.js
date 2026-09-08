@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import db from '../database.js';
-import { parseVoucherMaterials, deriveGstRate } from '../routes/jcc.js';
+import { parseVoucherMaterials, deriveGstRate, VALID_DEPARTMENT_CODES } from '../routes/jcc.js';
 
 const uniq = () => `vm-${process.pid}-${Number(process.hrtime.bigint() % 1000000n)}`;
 
@@ -108,11 +108,11 @@ test('a chosen department code is stored and read back', () => {
   const uid = db.prepare('SELECT id FROM users WHERE deleted_at IS NULL LIMIT 1').get().id;
   const voucherId = Number(db.prepare(
     `INSERT INTO voucher_requests (user_id, claimed_by, department, department_code, supplier, description, status)
-     VALUES (?, ?, 'Documentation & Training', '3998', 'ACME', 'test', 'draft')`
+     VALUES (?, ?, 'Documentation & Training', '3988', 'ACME', 'test', 'draft')`
   ).run(uid, `Test ${uniq()}`).lastInsertRowid);
 
   const row = db.prepare('SELECT department, department_code FROM voucher_requests WHERE id = ?').get(voucherId);
-  assert.equal(row.department_code, '3998');
+  assert.equal(row.department_code, '3988');
   // Same department, different code — which is exactly why it cannot be derived.
   assert.match(row.department, /Documentation/);
 
@@ -121,11 +121,14 @@ test('a chosen department code is stored and read back', () => {
 
 test('both codes are accepted, and only those two', () => {
   // Mirrors VALID_DEPARTMENT_CODES in routes/jcc.js and DEPARTMENT_CODES on the client.
-  // 3988 is here on purpose: it was a long-standing typo for 3998 on the printing form,
-  // and must not quietly become valid again.
-  const allowed = ['3559', '3998'];
-  assert.deepEqual(allowed.filter((c) => ['3559', '3998'].includes(c)), allowed);
-  assert.equal(['3559', '3998'].includes('3988'), false, '3988 was a typo and is not a real code');
+  // The real codes are 3559 and 3988. 3998 was a long-standing transposition of 3988
+  // on the printing form, and must not quietly become valid again.
+  const allowed = ['3559', '3988'];
+  assert.deepEqual(allowed.filter((c) => VALID_DEPARTMENT_CODES.includes(c)), allowed,
+    'both real codes must be accepted');
+  assert.equal(VALID_DEPARTMENT_CODES.includes('3998'), false,
+    '3998 is a transposition of 3988 and is not a real code');
+  assert.equal(VALID_DEPARTMENT_CODES.length, 2, 'only those two codes exist');
 });
 
 // ── GST rate ────────────────────────────────────────────────────────────────────

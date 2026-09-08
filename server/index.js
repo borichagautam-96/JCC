@@ -75,10 +75,15 @@ app.use((req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/jcc', jccRoutes);
-app.use('/api/jobs', jobRoutes);
-app.use('/api/rates', rateRoutes);
-// Mounted at the API root: it owns both /api/annexures and /api/jobs/:id/cost.
-app.use('/api', annexureRoutes);
+// The printing module. Hiding the UI is not enough on its own — these endpoints are
+// reachable by anyone who knows the URLs — so when the module is off they are never
+// mounted and every printing path falls through to the 404 handler.
+if (env.printingEnabled) {
+    app.use('/api/jobs', jobRoutes);
+    app.use('/api/rates', rateRoutes);
+    // Mounted at the API root: it owns both /api/annexures and /api/jobs/:id/cost.
+    app.use('/api', annexureRoutes);
+}
 app.use('/api/locations', locationRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/users', usersRoutes);

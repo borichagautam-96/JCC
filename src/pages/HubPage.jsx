@@ -2,10 +2,12 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
 import { useAuth } from '../contexts/AuthContext';
-import { FileText, Printer } from 'lucide-react';
+import { FileText, Printer, ShoppingCart } from 'lucide-react';
 
 // Post-login landing. The two modules (JCC and Printing) are kept visually and
 // navigationally separate — pick one here and the sidebar scopes to that module.
+const PRINTING_ENABLED = import.meta.env.VITE_ENABLE_PRINTING === 'true';
+
 const HubPage = () => {
     const navigate = useNavigate();
     const { user } = useAuth();
@@ -18,7 +20,13 @@ const HubPage = () => {
     // server already lets them see every job (canViewJob in server/routes/jobs.js).
     // Only the frontend was hiding the module from them.
     const isOversight = ['manager', 'final_approver'].includes(user?.role);
-    const canPrint = canRequest || isCoord || isOp || isOversight;
+    // The whole module is off until a deployment enables it, so JCC can go live before
+    // the printing side is ready. Everyone's printing flags stay in the database — turn
+    // the variable on and those people get their screens back with no re-configuration.
+    const canPrint = PRINTING_ENABLED && (canRequest || isCoord || isOp || isOversight);
+    // A buyer's home is their own POs. They have no claims to raise and no jobs to
+    // print, so neither existing card fits.
+    const isBuyerRole = user?.role === 'buyer';
     // Land each person on their natural printing home.
     const printingLanding =
         canRequest || isOversight ? '/job-history'
@@ -125,6 +133,24 @@ const HubPage = () => {
                             }}
                         />
                     )}
+                    {isBuyerRole && (
+                        <Card
+                            onClick={() => navigate('/my-pos')}
+                            icon={<ShoppingCart size={34} />}
+                            title="My Purchase Orders"
+                            subtitle="Your POs, what has been charged against them, and claims awaiting your confirmation."
+                            accent={{
+                                border: 'var(--hub-blue-border)',
+                                bg: 'var(--surface)',
+                                iconBg: 'var(--hub-blue-icon-bg)',
+                                iconColor: 'var(--hub-blue-icon)',
+                                title: 'var(--hub-blue-title)',
+                                glow: 'var(--hub-blue-glow)',
+                            }}
+                        />
+                    )}
+                    {/* A buyer has no claims to raise, so the JCC module is not theirs. */}
+                    {!isBuyerRole && (
                     <Card
                         onClick={() => navigate('/')}
                         icon={<FileText size={34} />}
@@ -139,6 +165,7 @@ const HubPage = () => {
                             glow: 'var(--hub-blue-glow)',
                         }}
                     />
+                    )}
                 </div>
             </div>
         </div>

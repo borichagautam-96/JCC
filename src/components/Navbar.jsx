@@ -2,11 +2,15 @@ import React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import LogoutButton from './LogoutButton';
-import { LayoutDashboard, Upload, FileText, PlusSquare, History, Laptop, RefreshCcw, BellRing, CheckSquare, Users, ReceiptText, Building2, MessageSquareText, Activity, LogOut, BookOpen, Printer, Home, BarChart3, MapPin, Receipt } from 'lucide-react';
+import { LayoutDashboard, Upload, FileText, PlusSquare, History, Laptop, RefreshCcw, BellRing, CheckSquare, Users, ReceiptText, Building2, MessageSquareText, Activity, LogOut, BookOpen, Printer, Home, BarChart3, MapPin, Receipt, ShoppingCart } from 'lucide-react';
 
 const SHOW_ADMIN_LOGS = import.meta.env.VITE_SHOW_ADMIN_LOGS === 'true';
 const ENABLE_ASSET_MODULE = import.meta.env.VITE_ENABLE_ASSET_MODULE === 'true';
 const ENABLE_FEEDBACK_MODULE = import.meta.env.VITE_ENABLE_FEEDBACK === 'true';
+
+// Matches VITE_ENABLE_PRINTING in App.jsx and HubPage.jsx: the printing module is
+// off unless a deployment turns it on.
+const PRINTING_ENABLED = import.meta.env.VITE_ENABLE_PRINTING === 'true';
 
 const Navbar = ({ isOpen, onOpenTeam }) => {
     const { user } = useAuth();
@@ -17,7 +21,10 @@ const Navbar = ({ isOpen, onOpenTeam }) => {
 
     // Which module are we in? Printing paths get the printing sidebar; everything
     // else gets the JCC sidebar. This keeps the two sections visually separate.
-    const isPrinting = location.pathname.startsWith('/job-') || location.pathname.startsWith('/print-');
+    // With the module off there are no printing routes to be on, so the printing section
+    // of the sidebar never renders.
+    const isPrinting = PRINTING_ENABLED
+        && (location.pathname.startsWith('/job-') || location.pathname.startsWith('/print-'));
     // Printing capability comes from the module flags only. A JCC role — admin
     // included — does not imply it; an admin who needs these screens grants
     // themselves the flag in User Management.
@@ -126,6 +133,21 @@ const Navbar = ({ isOpen, onOpenTeam }) => {
                                 <span>Operator</span>
                             </Link>
                         )}
+                    </>
+                ) : (
+                <>
+                {/* A buyer owns POs, not claims. Dropping them into the JCC section would
+                    offer Upload Invoice, Create Request and the rest — none of which they
+                    can use, and all of which the server would refuse. */}
+                {user?.role === 'buyer' ? (
+                    <>
+                        <div className="mt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                            Purchasing
+                        </div>
+                        <Link to="/my-pos" className={navClass(isActive('/my-pos'))}>
+                            <ShoppingCart size={18} />
+                            <span>My Purchase Orders</span>
+                        </Link>
                     </>
                 ) : (
                 <>
@@ -239,6 +261,8 @@ const Navbar = ({ isOpen, onOpenTeam }) => {
                             </Link>
                         )}
                     </>
+                )}
+                </>
                 )}
                 </>
                 )}

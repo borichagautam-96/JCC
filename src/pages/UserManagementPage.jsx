@@ -1436,6 +1436,9 @@ const UserManagementPage = () => {
                                     <option value="coordinator">Coordinator</option>
                                     <option value="manager">Manager</option>
                                     <option value="final_approver">Final Approver</option>
+                                    {/* A buyer sees only the POs they are named on, and the
+                                        claims booked against them. No approval rights. */}
+                                    <option value="buyer">Buyer</option>
                                     <option value="admin">Admin</option>
                                 </select>
                             </div>
@@ -1582,6 +1585,9 @@ const UserManagementPage = () => {
                                 <option value="coordinator">Coordinator</option>
                                 <option value="manager">Manager</option>
                                 <option value="final_approver">Final Approver</option>
+                                    {/* A buyer sees only the POs they are named on, and the
+                                        claims booked against them. No approval rights. */}
+                                    <option value="buyer">Buyer</option>
                                 <option value="admin">Admin</option>
                             </select>
                         </div>

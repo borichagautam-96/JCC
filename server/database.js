@@ -57,6 +57,12 @@ const makeShim = (raw) => ({
 const initDatabase = () => {
   rawDb = new Database(dbPath);
   rawDb.pragma('journal_mode = WAL'); // durability + real concurrency
+  // WAL lets readers and one writer work at once, but a SECOND writer still has to wait
+  // for the lock. Without a timeout SQLite gives up immediately and throws SQLITE_BUSY,
+  // so two people saving at the same instant produce a "database is locked" failure for
+  // one of them. Five seconds is far longer than any write here takes, and turns a
+  // collision into a brief wait instead of an error.
+  rawDb.pragma('busy_timeout = 5000');
   // Match the previous engine (sql.js) which did NOT enforce foreign keys, so this
   // migration changes durability only — not insert/delete semantics. (Can be turned
   // on later as a separate, tested change.)
@@ -71,7 +77,7 @@ const initDatabase = () => {
       name TEXT NOT NULL,
       email TEXT UNIQUE NOT NULL,
       password TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('vendor', 'coordinator', 'admin', 'manager', 'initiator', 'user', 'final_approver')),
+      role TEXT NOT NULL CHECK(role IN ('vendor', 'coordinator', 'admin', 'manager', 'initiator', 'user', 'final_approver', 'buyer')),
       manager_id INTEGER,
       must_change_password INTEGER DEFAULT 1,
       profile_completed INTEGER DEFAULT 1,
@@ -867,7 +873,7 @@ const initDatabase = () => {
   //
   // It used to be derived from the department name at PDF time, which only worked while
   // each department had exactly one code. It has two, so the choice has to be recorded
-  // per voucher — a derivation cannot tell 3559 from 3998 for the same department.
+  // per voucher — a derivation cannot tell 3559 from 3988 for the same department.
   // Existing vouchers keep deriving it; see the PDF fallback.
   try { db.exec('ALTER TABLE voucher_requests ADD COLUMN department_code TEXT'); } catch (_) { /* exists */ }
 
@@ -1412,6 +1418,86 @@ const initDatabase = () => {
   // sample_verdict_by records who really decided. A coordinator may record a verdict
   // for a requestor who approved at the counter, and that is audited as "on behalf of"
   // rather than silently attributed to the coordinator.
+  // Buyer acknowledgement of a finally-approved JCC.
+  //
+  // The buyer already receives the JCC PDF by email when it is approved, but has had no
+  // way to respond — if the claim is wrong they have to phone or email off-system and
+  // nothing is recorded. These let them reply in the app, and the claimant is told.
+  //
+  // Deliberately NOT a gate: the claim is already approved by the time a buyer sees it,
+  // so blocking on their response would let an unresponsive buyer freeze a payment.
+  // 'pending' -> 'received' | 'issue_raised'.
+  // Widen the users.role CHECK to include 'buyer'.
+  //
+  // A CHECK cannot be altered in place — the table must be rebuilt — and 36 tables carry
+  // a foreign key to users. This follows SQLite's documented procedure for exactly that
+  // situation: read the current schema, rebuild only if 'buyer' is missing, and verify
+  // foreign keys before committing. A failure rolls back with the original table intact.
+  try {
+    const usersSql = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+    ).get()?.sql || '';
+
+    if (usersSql.includes("CHECK(role IN") && !usersSql.includes("'buyer'")) {
+      const rebuilt = usersSql.replace(
+        "'final_approver')",
+        "'final_approver', 'buyer')"
+      );
+      // Sanity: the replacement must have changed something and must still be a CREATE.
+      if (rebuilt !== usersSql && /^CREATE TABLE/i.test(rebuilt.trim())) {
+        const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => `"${c.name}"`).join(', ');
+        const indexes = db.prepare(
+          "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='users' AND sql IS NOT NULL"
+        ).all().map((r) => r.sql);
+
+        rawDb.pragma('foreign_keys = OFF');
+        try {
+          db.exec('BEGIN');
+          db.exec(rebuilt.replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?["']?users["']?/i, 'CREATE TABLE "users_new"'));
+          db.exec(`INSERT INTO "users_new" (${cols}) SELECT ${cols} FROM "users"`);
+          db.exec('DROP TABLE "users"');
+          db.exec('ALTER TABLE "users_new" RENAME TO "users"');
+          for (const ix of indexes) { try { db.exec(ix); } catch (_) { /* recreated by name clash */ } }
+
+          // Verify before committing: a broken reference here means rolling back is the
+          // only safe outcome.
+          const broken = rawDb.pragma('foreign_key_check');
+          if (broken.length) throw new Error(`${broken.length} broken foreign key reference(s)`);
+          db.exec('COMMIT');
+          console.log("✓ users.role now accepts 'buyer'");
+        } catch (e) {
+          try { db.exec('ROLLBACK'); } catch (_) { /* already rolled back */ }
+          console.error('✗ users.role migration rolled back:', e.message);
+        } finally {
+          rawDb.pragma('foreign_keys = ON');
+        }
+      }
+    }
+  } catch (e) {
+    console.error('users.role migration check failed:', e.message);
+  }
+
+  const buyerAckColumns = [
+    "buyer_ack_status TEXT DEFAULT 'pending'",
+    'buyer_ack_at DATETIME',
+    'buyer_ack_by TEXT',
+    'buyer_ack_note TEXT',
+    // What the buyer reported last time, kept when a resubmission clears their
+    // response so they can see the original complaint against the corrected claim.
+    'prior_buyer_ack_note TEXT',
+    // JSON list of {label, from, to} describing what the last resubmission changed.
+    // Who acknowledged, by id. buyer_ack_by holds the name as it was at the time;
+    // this lets the CURRENT name be shown, so renaming a user does not leave stale
+    // names scattered across old claims.
+    'buyer_ack_by_id INTEGER',
+    'last_correction_summary TEXT',
+    'last_corrected_at DATETIME',
+    'last_corrected_by TEXT',
+  ];
+  buyerAckColumns.forEach((col) => {
+    try { db.exec(`ALTER TABLE voucher_requests ADD COLUMN ${col}`); } catch (_) { /* exists */ }
+  });
+
   const printJobSampleColumns = [
     'sample_required INTEGER DEFAULT 0',
     'sample_size INTEGER',
@@ -2137,7 +2223,7 @@ const initDatabase = () => {
           name TEXT NOT NULL,
           email TEXT UNIQUE NOT NULL,
           password TEXT NOT NULL,
-          role TEXT NOT NULL CHECK(role IN ('vendor', 'coordinator', 'admin', 'manager', 'initiator', 'user', 'final_approver')),
+          role TEXT NOT NULL CHECK(role IN ('vendor', 'coordinator', 'admin', 'manager', 'initiator', 'user', 'final_approver', 'buyer')),
           manager_id INTEGER,
           must_change_password INTEGER DEFAULT 1,
           profile_completed INTEGER DEFAULT 1,

@@ -12,8 +12,17 @@ services:
       # Open the DB at the real persisted path (so better-sqlite3's WAL side-files
       # land in the persisted folder too, not via a symlink in the container layer).
       - DB_PATH=/app/data/database.db
-      # Set this to your real deployed URL (used by one-click email approval links).
-      - APP_BASE_URL=http://localhost:8033
+      # ── YOU MUST CHANGE THIS ──────────────────────────────────────────
+      # The address users type into their browser to reach this server. It is
+      # what every emailed link is built from — the approve button, the supplier
+      # acknowledgement page, password resets.
+      #
+      # Left as localhost, those links point at the RECIPIENT'S OWN machine and
+      # fail for everyone but you. Use the VM's hostname or IP, including the
+      # port, with no trailing slash. For example:
+      #     - APP_BASE_URL=http://vpwdv060-r1:8033
+      #     - APP_BASE_URL=https://jcc.yourcompany.com
+      - APP_BASE_URL=${APP_BASE_URL:-http://localhost:8033}
     volumes:
       # ── Bind mounts (host folders on the VM) ──────────────────────────────
       # Data lives in ./data and ./uploads next to this file ON THE VM.

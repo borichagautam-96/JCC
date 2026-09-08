@@ -120,6 +120,11 @@ export const env = {
     port: parsePort(process.env.PORT, 8032),
     allowDemoFeedback: parseBoolean(process.env.ALLOW_DEMO_FEEDBACK, false),
     feedbackApiEnabled: parseBoolean(process.env.ENABLE_FEEDBACK_API, false),
+    // The printing module ships with the code but stays OFF until a deployment turns it
+    // on, so JCC can go live before the printing side is ready. Defaults to false: a
+    // server that forgets the variable hides the module rather than exposing one that is
+    // not in service yet.
+    printingEnabled: parseBoolean(process.env.ENABLE_PRINTING, false),
     feedbackInAppNotificationsEnabled: parseBoolean(process.env.ENABLE_FEEDBACK_IN_APP_NOTIFICATIONS, false),
     feedbackEmailNotificationsEnabled: parseBoolean(process.env.ENABLE_FEEDBACK_EMAIL_NOTIFICATIONS, false),
     feedbackNotificationRoles: parseRoleList(process.env.FEEDBACK_NOTIFICATION_ROLES, ['admin']),

@@ -7,7 +7,7 @@ import '../voucher-styles.css';
 
 // Request Information option lists (can be moved to master data later).
 // Department codes come from the shared list — the second one was 3988 here, a typo
-// for 3998, and this form was the only place it appeared.
+// for 3988, and this form was the only place it appeared.
 const CLASSIFICATIONS = ['Restricted', 'Secret', 'Confidential', 'Not Applicable'];
 const VL_REVIEWS = ['Cleared', 'Not Cleared'];
 const PURPOSES = ['Customer Submission for Review', 'Final Dispatch', 'Self Study', 'Rework', 'Training Purpose'];

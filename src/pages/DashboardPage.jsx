@@ -589,7 +589,7 @@ const DashboardPage = () => {
                                     <th>PO Number</th>
                                     <th>Vendor</th>
                                     <th>Total Amount</th>
-                                    <th>Amount Used</th>
+                                    <th>Gross Amount</th>
                                     <th>Remaining Amount</th>
                                     <th style={{ width: '200px' }}>Utilization</th>
                                 </tr>

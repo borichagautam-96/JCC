@@ -24,8 +24,9 @@ router.get('/summary', authenticateToken, (req, res) => {
       ? db.prepare(`SELECT COALESCE(SUM(approved_amount), 0) as total FROM jcc_entries`).get()
       : db.prepare(`SELECT COALESCE(SUM(j.approved_amount), 0) as total FROM jcc_entries j JOIN invoices i ON j.invoice_id = i.id WHERE i.user_id = ?`).get(uid);
 
+    // Gross: what is actually payable, tax included.
     const voucherDuesResult = db.prepare(`
-      SELECT COALESCE(SUM(CAST(basic_amount AS REAL)), 0) as total
+      SELECT COALESCE(SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)), 0) as total
       FROM voucher_requests
       WHERE status = 'approved'${vAnd}
     `).get(...vArg);
@@ -76,7 +77,8 @@ router.get('/summary', authenticateToken, (req, res) => {
     const voucherDues = db.prepare(`
       SELECT
         supplier as vendor_name,
-        SUM(CAST(basic_amount AS REAL)) as total_dues,
+        -- What the vendor is actually owed, GST included.
+        SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)) as total_dues,
         CASE
           WHEN status = 'approved' THEN 'approved'
           ELSE 'pending'
@@ -124,7 +126,8 @@ router.get('/po-budget', authenticateToken, (req, res) => {
         LEFT JOIN (
             SELECT 
                 po_number, 
-                SUM(CAST(basic_amount AS REAL)) as amount,
+                -- A PO is committed at the gross amount, so that is what consumes it.
+                SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)) as amount,
                 COUNT(*) as count
             FROM voucher_requests
             WHERE status != 'rejected' AND po_number IS NOT NULL
@@ -172,8 +175,11 @@ router.get('/po-budget/:poNumber', authenticateToken, (req, res) => {
       return res.json({ found: false });
     }
 
+    // Must match the PO Budget Tracking table exactly. If this counted basic while the
+    // dashboard counted gross, one PO would report two different utilisations and the
+    // over-budget warning would fire late — after the tax had taken it past the ceiling.
     const used = db.prepare(`
-      SELECT COALESCE(SUM(CAST(basic_amount AS REAL)), 0) as usedAmount,
+      SELECT COALESCE(SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)), 0) as usedAmount,
              COUNT(*) as claimCount
       FROM voucher_requests
       WHERE po_number = ? AND status != 'rejected'

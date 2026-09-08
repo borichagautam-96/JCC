@@ -26,7 +26,18 @@ const db = new Database(appDbPath);
 const UI = process.env.UI_BASE || 'http://localhost:8033';
 const PW = 'file:///C:/Users/admin/AppData/Local/npm-cache/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs';
 
-const up = await fetch(UI, { signal: AbortSignal.timeout(2500) }).then(() => true).catch(() => false);
+// These drive the Monthly Report page, which lives in the PRINTING module. That module
+// can be switched off for a deployment (ENABLE_PRINTING=false), and then the page and
+// its API do not exist — so the tests must skip rather than fail. Checking the flag
+// alone is not enough: the running server is what decides, and it may have been started
+// with a different setting than the .env currently on disk.
+const serverUp = await fetch(UI, { signal: AbortSignal.timeout(2500) }).then(() => true).catch(() => false);
+const printingOn = serverUp
+  ? await fetch(`${UI}/api/rates/print-options`, { signal: AbortSignal.timeout(2500) })
+      .then((r) => r.status !== 404)
+      .catch(() => false)
+  : false;
+const up = serverUp && printingOn;
 const chromium = up ? (await import(PW)).chromium : null;
 
 const uniq = () => `ui-${process.pid}-${Number(process.hrtime.bigint() % 1000000n)}`;
@@ -166,7 +177,7 @@ const bodyText = (page) => page.locator('body').innerText();
 
 // ── 1–3, 15, 19: month selection, hierarchy, formatting ─────────────────────────
 
-test('the default month is the current IST month, and switching months reloads', { skip: !up && 'dev server not running' }, async () => {
+test('the default month is the current IST month, and switching months reloads', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const coord = mkUser('UiCoord', { coordinator: true });
   const mgr = mkUser('UiGautam', { role: 'manager' });
   const rahul = mkUser('UiRahul', { managerId: mgr.id });
@@ -205,7 +216,7 @@ test('the default month is the current IST month, and switching months reloads',
 
 // ── 4–10: filters ───────────────────────────────────────────────────────────────
 
-test('manager, member, department, debit code and project filters each narrow the report', { skip: !up && 'dev server not running' }, async () => {
+test('manager, member, department, debit code and project filters each narrow the report', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const coord = mkUser('FilCoord', { coordinator: true });
   const g = mkUser('FilGautam', { role: 'manager' });
   const p = mkUser('FilPriyaMgr', { role: 'manager' });
@@ -270,7 +281,7 @@ test('manager, member, department, debit code and project filters each narrow th
 
 // ── 11: multiple projects ───────────────────────────────────────────────────────
 
-test('a month spanning several projects says so instead of naming one', { skip: !up && 'dev server not running' }, async () => {
+test('a month spanning several projects says so instead of naming one', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const coord = mkUser('ProjCoord', { coordinator: true });
   const mgr = mkUser('ProjMgr', { role: 'manager' });
   const user = mkUser('ProjUser', { managerId: mgr.id });
@@ -297,7 +308,7 @@ test('a month spanning several projects says so instead of naming one', { skip: 
 
 // ── 12: no data ─────────────────────────────────────────────────────────────────
 
-test('an empty month says so rather than showing a confident zero', { skip: !up && 'dev server not running' }, async () => {
+test('an empty month says so rather than showing a confident zero', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const coord = mkUser('EmptyCoord', { coordinator: true });
   try {
   await onPanel(coord, async (page) => {
@@ -326,7 +337,7 @@ test('an empty month says so rather than showing a confident zero', { skip: !up 
 //   * monthlyReportExcel.test.js — the row-index assertions for 80|BW|A5/B5 and A4/A3
 // Deleting this UI test therefore loses no coverage of the rule itself.
 
-test('a failed reload clears the previous month rather than showing it under a new heading', { skip: !up && 'dev server not running' }, async () => {
+test('a failed reload clears the previous month rather than showing it under a new heading', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const coord = mkUser('ErrCoord', { coordinator: true });
   const mgr = mkUser('ErrMgr', { role: 'manager' });
   const user = mkUser('ErrUser', { managerId: mgr.id });
@@ -354,7 +365,7 @@ test('a failed reload clears the previous month rather than showing it under a n
 
 // ── 21: RBAC ────────────────────────────────────────────────────────────────────
 
-test('a manager sees only their own team in the preview', { skip: !up && 'dev server not running' }, async () => {
+test('a manager sees only their own team in the preview', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const mine = mkUser('RbacMine', { role: 'manager' });
   const theirs = mkUser('RbacTheirs', { role: 'manager' });
   const myMember = mkUser('RbacMember', { managerId: mine.id });
@@ -378,7 +389,7 @@ test('a manager sees only their own team in the preview', { skip: !up && 'dev se
 
 // ── Totals come from the API, not from the browser ──────────────────────────────
 
-test('the totals on screen match the API exactly', { skip: !up && 'dev server not running' }, async () => {
+test('the totals on screen match the API exactly', { skip: !up && (serverUp ? 'printing module disabled' : 'dev server not running') }, async () => {
   const coord = mkUser('SumCoord', { coordinator: true });
   const mgr = mkUser('SumMgr', { role: 'manager' });
   const rahul = mkUser('SumRahul', { managerId: mgr.id });

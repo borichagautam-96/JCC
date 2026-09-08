@@ -6,6 +6,7 @@ import LoginPage from './pages/LoginPage';
 import VendorUploadPage from './pages/VendorUploadPage';
 import CoordinatorPage from './pages/CoordinatorPage';
 import DashboardPage from './pages/DashboardPage';
+import BuyerPortalPage from './pages/BuyerPortalPage';
 import VoucherRequestPage from './pages/VoucherRequestPage';
 import VoucherHistoryPage from './pages/VoucherHistoryPage';
 import JobCreationPage from './pages/JobCreationPage';
@@ -44,6 +45,10 @@ import AppShell from './components/AppShell';
 const SHOW_ADMIN_LOGS = import.meta.env.VITE_SHOW_ADMIN_LOGS === 'true';
 const ENABLE_ASSET_MODULE = import.meta.env.VITE_ENABLE_ASSET_MODULE === 'true';
 const ENABLE_FEEDBACK_MODULE = import.meta.env.VITE_ENABLE_FEEDBACK === 'true';
+// The printing module ships with the code but stays off until a deployment enables it,
+// so the JCC side can go live on its own. Off by default: a server that forgets the
+// variable hides the module rather than exposing one that is not in service yet.
+const PRINTING_ENABLED = import.meta.env.VITE_ENABLE_PRINTING === 'true';
 
 const ProtectedRoute = ({ children, allowedRoles, requireFlag, requireAnyFlag, allowAdmin = false, allowRoles }) => {
     const { user, loading } = useAuth();
@@ -280,6 +285,8 @@ const AppContent = () => {
                             }
                         />
 
+                        {PRINTING_ENABLED && (
+                          <>
                         <Route
                             path="/job-creation"
                             element={
@@ -366,6 +373,20 @@ const AppContent = () => {
                             element={
                                 <ProtectedRoute requireFlag="is_printer_coordinator">
                                     <PrintLogsPage />
+                                </ProtectedRoute>
+                            }
+                        />
+                          </>
+                        )}
+
+                        {/* Buyer portal. Their own POs and the claims booked against
+                            them — scoped server-side by buyer_email, so the route guard
+                            is a convenience and not the security boundary. */}
+                        <Route
+                            path="/my-pos"
+                            element={
+                                <ProtectedRoute allowedRoles={['buyer', 'admin']}>
+                                    <BuyerPortalPage />
                                 </ProtectedRoute>
                             }
                         />

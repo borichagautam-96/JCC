@@ -2124,6 +2124,10 @@ router.post('/:id/reworks/request', authenticateToken, upload.single('pdf'), asy
       }
     }
 
+    // Hashed before the writes below: this is file I/O, and doing it between the INSERT
+    // and the UPDATE would hold a write lock across a disk read.
+    const pdfHash = sha256OfFile(absPath);
+
     const versionNo = (db.prepare('SELECT MAX(version_no) AS v FROM print_job_reworks WHERE job_id = ?').get(job.id)?.v || 1) + 1;
     const reworkId = nextReworkId();
 
@@ -2137,7 +2141,7 @@ router.post('/:id/reworks/request', authenticateToken, upload.single('pdf'), asy
     ).run(
       reworkId, job.id, versionNo,
       req.file.filename, req.file.originalname, req.file.size,
-      sha256OfFile(absPath), numPages,
+      pdfHash, numPages,
       check.rawPages, check.normalised, check.count,
       check.additional, check.insertPosition || null, check.description,
       wantedGsm || null, wantedSize || null,
