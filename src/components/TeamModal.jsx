@@ -1,19 +1,32 @@
-import React, { useEffect } from 'react';
-import { Users, X, UserRound } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Building2, Check, Copy, Mail, Package, X, Zap } from 'lucide-react';
 
+// `photo` names the files in public/team, already cropped to the face and made at the sizes they
+// are shown at (scripts/make-team-photos.mjs). Do not resize or zoom them with CSS: stretching a
+// picture after the browser has drawn it small is what makes it blurry.
 const DEFAULT_TEAM = [
     {
         id: 'team-slot-gautam',
         name: 'Gautam Boricha',
-        email: 'gautam.boricha@larsentoubro',
-        image: '/Gemini_Generated_Image_3em1k03em1k03em1 (1).png',
+        email: 'gautam.boricha@larsentoubro.com',
+        photo: '/team/gautam',
     },
     {
         id: 'team-slot-priti',
         name: 'Priti Gusaine',
         email: 'priti.gusaine@larsentoubro.com',
-        image: '/IMG-20260202-WA0020.jpg',
+        photo: '/team/priti',
     },
+];
+
+// The widths made by scripts/make-team-photos.mjs: one for each usual screen scaling level.
+const PHOTO_SIZES = [128, 160, 192, 224, 256, 384];
+
+const FACTS = [
+    { label: 'Platform', value: 'InFloAI', Icon: Zap },
+    { label: 'Organisation', value: 'TLS Digital', Icon: Building2 },
+    { label: 'Release', value: 'v2.4 — May 2026', Icon: Package },
+    { label: 'Status', value: 'Live', live: true },
 ];
 
 const getInitials = (name) =>
@@ -25,27 +38,92 @@ const getInitials = (name) =>
         .join('')
         .toUpperCase();
 
-const TeamModal = ({ isOpen, onClose, team = DEFAULT_TEAM }) => {
+// The app is often opened over plain http on the office network, where the newer clipboard
+// call is not available.
+const copyText = async (text) => {
+    if (navigator.clipboard && window.isSecureContext) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch { /* refused: try the older way below */ }
+    }
+    const box = document.createElement('textarea');
+    box.value = text;
+    box.style.position = 'fixed';
+    box.style.opacity = '0';
+    document.body.appendChild(box);
+    box.select();
+    const ok = document.execCommand('copy');
+    box.remove();
+    return ok;
+};
+
+// The photo leans towards the pointer (the styles apply it only where motion is welcome).
+const lean = (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const card = e.currentTarget;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty('--lean-x', ((e.clientX - r.left) / r.width - 0.5).toFixed(3));
+    card.style.setProperty('--lean-y', ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
+};
+const settle = (e) => {
+    e.currentTarget.style.removeProperty('--lean-x');
+    e.currentTarget.style.removeProperty('--lean-y');
+};
+
+const Member = ({ member, index }) => {
+    const [copied, setCopied] = useState(false);
+
     useEffect(() => {
-        if (!isOpen) return undefined;
+        if (!copied) return undefined;
+        const timer = window.setTimeout(() => setCopied(false), 1600);
+        return () => window.clearTimeout(timer);
+    }, [copied]);
 
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+    return (
+        <article className="tt-member" style={{ '--i': index }} onPointerMove={lean} onPointerLeave={settle}>
+            <div className="tt-photo">
+                <span className="tt-ring" aria-hidden="true" />
+                <span className="tt-face">
+                    {member.photo ? (
+                        <img
+                            sizes="(max-width: 620px) 64px, 128px"
+                            srcSet={PHOTO_SIZES.map((w) => `${member.photo}-${w}.jpg ${w}w`).join(', ')}
+                            src={`${member.photo}-256.jpg`}
+                            width="128"
+                            height="128"
+                            alt={member.name}
+                        />
+                    ) : <span className="tt-initials">{getInitials(member.name)}</span>}
+                </span>
+            </div>
+            <div className="tt-who">
+                <h5 className="tt-name">{member.name}</h5>
+                {member.role && <p className="tt-role">{member.role}</p>}
+                {member.email && (
+                    <>
+                        <p className="tt-email">{member.email}</p>
+                        <div className="tt-actions">
+                            <a className="tt-btn" href={`mailto:${member.email}`}><Mail size={14} aria-hidden="true" /> Email</a>
+                            <button
+                                type="button"
+                                className={`tt-btn${copied ? ' is-done' : ''}`}
+                                onClick={() => copyText(member.email).then((ok) => ok && setCopied(true)).catch(() => {})}
+                            >
+                                {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                                <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
+        </article>
+    );
+};
 
-        const handleKeyDown = (event) => {
-            if (event.key === 'Escape') {
-                onClose();
-            }
-        };
-
-        window.addEventListener('keydown', handleKeyDown);
-
-        return () => {
-            document.body.style.overflow = previousOverflow;
-            window.removeEventListener('keydown', handleKeyDown);
-        };
-    }, [isOpen, onClose]);
-
+// Scroll lock, focus and Escape come from utils/useModalBehaviour, as for every window. This one
+// used to lock scrolling itself as well, and the two together left the page locked after closing.
+const TeamModal = ({ isOpen, onClose, team = DEFAULT_TEAM }) => {
     if (!isOpen) return null;
 
     return (
@@ -55,111 +133,36 @@ const TeamModal = ({ isOpen, onClose, team = DEFAULT_TEAM }) => {
                 if (event.target === event.currentTarget) onClose();
             }}
         >
-            <section
-                className="team-modal-card"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="team-modal-title"
-                onClick={(event) => event.stopPropagation()}
-            >
-                <header className="team-modal-header">
-                    <div className="team-modal-title">
-                        <span className="team-modal-icon" aria-hidden="true">
-                            <Users size={18} />
-                        </span>
-                        <div>
-                            <h3 id="team-modal-title">D&T Team</h3>
-                            <p className="team-modal-subtitle">Built by the TLS Digital Team</p>
-                        </div>
-                    </div>
-                    <div className="team-modal-actions">
-                        <span className="team-release-badge">v2.4 - May 2026</span>
-                        <button
-                            type="button"
-                            className="team-modal-close"
-                            onClick={onClose}
-                            aria-label="Close"
-                        >
-                            <X size={18} />
-                        </button>
-                    </div>
+            <section className="tt-card" role="dialog" aria-modal="true" aria-labelledby="team-modal-title">
+                <header className="tt-hero">
+                    <span className="tt-glow tt-glow-a" aria-hidden="true" />
+                    <span className="tt-glow tt-glow-b" aria-hidden="true" />
+                    <button type="button" className="tt-close" onClick={onClose} aria-label="Close">
+                        <X size={18} aria-hidden="true" />
+                    </button>
+                    <img className="tt-mark" src="/infloai-mark.svg" alt="" />
+                    <h3 id="team-modal-title" className="tt-title">D&amp;T Team</h3>
+                    <p className="tt-sub">Built by the TLS Digital Team</p>
+                    <p className="tt-unit">InFloAI Delivery Unit · Development Team (D&amp;T)</p>
                 </header>
 
-                <div className="team-modal-body">
-                    <aside className="team-blueprint-panel">
-                        <p className="team-blueprint-kicker">Development Team (D&T)</p>
-                        <h4 className="team-blueprint-title">InFloAI Delivery Unit</h4>
-
-                        <div className="team-info-cards">
-                            <div className="team-info-card">
-                                <span className="team-info-card-icon">⚡</span>
-                                <div>
-                                    <div className="team-info-card-label">Platform</div>
-                                    <div className="team-info-card-value">InFlowAI</div>
-                                </div>
-                            </div>
-                            <div className="team-info-card">
-                                <span className="team-info-card-icon">🏢</span>
-                                <div>
-                                    <div className="team-info-card-label">Organisation</div>
-                                    <div className="team-info-card-value">TLS Digital</div>
-                                </div>
-                            </div>
-                            <div className="team-info-card">
-                                <span className="team-info-card-icon">📦</span>
-                                <div>
-                                    <div className="team-info-card-label">Release</div>
-                                    <div className="team-info-card-value">v2.4 — May 2026</div>
-                                </div>
-                            </div>
-                            <div className="team-info-card">
-                                <span className="team-info-card-icon">🛡️</span>
-                                <div>
-                                    <div className="team-info-card-label">Status</div>
-                                    <div className="team-info-card-value team-info-card-live">● Live</div>
-                                </div>
-                            </div>
-                        </div>
-                    </aside>
-
-                    <div className="team-modal-grid">
-                        {team.map((member, index) => (
-                            <article
-                                key={member.id || member.name || `team-slot-${index}`}
-                                className="team-member-card"
-                                style={{ animationDelay: `${160 + index * 90}ms` }}
-                                aria-label="Team member placeholder"
-                            >
-                                <div className="team-avatar">
-                                    <div className="team-avatar-inner">
-                                        {member.image ? (
-                                            <img
-                                                src={member.image}
-                                                alt={member.name || 'Team member'}
-                                                className="team-avatar-image"
-                                            />
-                                        ) : member.initials || member.name ? (
-                                            <span>{member.initials || getInitials(member.name)}</span>
-                                        ) : (
-                                            <UserRound size={26} />
-                                        )}
-                                    </div>
-                                </div>
-                                {member.name ? <div className="team-name">{member.name}</div> : null}
-                                {member.role ? <div className="team-role">{member.role}</div> : null}
-                                {member.email ? <div className="team-email">{member.email}</div> : null}
-                                {!member.name && !member.role ? (
-                                    <div className="team-card-placeholder" aria-hidden="true">
-                                        <span />
-                                        <span />
-                                    </div>
-                                ) : null}
-                            </article>
-                        ))}
-                    </div>
+                <div className="tt-members">
+                    {team.map((member, index) => <Member key={member.id || member.name} member={member} index={index} />)}
                 </div>
 
-                <footer className="team-modal-footer">
+                <dl className="tt-facts">
+                    {FACTS.map(({ label, value, Icon, live }, i) => (
+                        <div key={label} className="tt-fact" style={{ '--i': i }}>
+                            <span className="tt-fact-icon" aria-hidden="true">
+                                {live ? <span className="tt-live" /> : <Icon size={16} />}
+                            </span>
+                            <dt>{label}</dt>
+                            <dd className={live ? 'is-live' : undefined}>{value}</dd>
+                        </div>
+                    ))}
+                </dl>
+
+                <footer className="tt-foot">
                     <span>InFloAI - JCC Automation System</span>
                     <span>TLS Digital</span>
                 </footer>

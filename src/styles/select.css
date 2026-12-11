@@ -1,0 +1,177 @@
+/* ============================================================================
+   Select — the custom dropdown that replaces the native <select> (components/Select.jsx)
+   ----------------------------------------------------------------------------
+   Two parts: the TRIGGER (a button that takes the same className/style the <select> had, so
+   every page keeps its own sizing) and the LIST (a glass panel, in a portal).
+   Motion: spring-open, items rise in turn, one highlight glides between rows, a check draws
+   in, the chevron turns. All under prefers-reduced-motion: no-preference.
+   Loaded AFTER index.css.
+   ============================================================================ */
+
+/* ---------- Trigger ---------- */
+.dx-select-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    box-sizing: border-box;
+    min-width: 0;
+    text-align: left;
+    font-family: inherit;
+    line-height: 1.25;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    /* Some pages drew their own chevron as a background image; the trigger has its own. */
+    background-image: none !important;
+}
+/* A trigger with no class of its own still looks like a field. :where() = zero specificity, so
+   any class (input-field, tailwind utilities, voucher-month-select…) overrides it freely. */
+:where(.dx-select-trigger) {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border, #d7dee9);
+    border-radius: 8px;
+    background-color: var(--surface, #fff);
+    color: var(--text-body, #334155);
+    font-size: 0.92rem;
+}
+.dx-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-select-value.is-placeholder { color: var(--text-muted, #64748b); }
+.dx-select-chev { flex: none; color: var(--text-muted, #64748b); }
+.dx-select-trigger:hover:not(:disabled) { border-color: var(--primary-light, #60a5fa); }
+.dx-select-trigger:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18); }
+.dx-select-trigger.is-open { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18); }
+.dx-select-trigger.is-open .dx-select-chev,
+.dx-select-trigger:hover:not(:disabled) .dx-select-chev { color: var(--primary); }
+:root[data-theme='dark'] .dx-select-trigger:focus-visible,
+:root[data-theme='dark'] .dx-select-trigger.is-open { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25); }
+:root[data-theme='dark'] :where(.dx-select-trigger) { background-color: var(--surface-2, #1e293b); border-color: var(--border); color: var(--text-primary, #e2e8f0); }
+
+/* The old `select.input-field` rules, for the trigger. */
+.dx-page .dx-select-trigger.input-field { box-shadow: var(--dx-input-inset); }
+.dx-page .dx-select-trigger.input-field.is-open,
+.dx-page .dx-select-trigger.input-field:focus-visible { box-shadow: var(--dx-input-inset), 0 0 0 3px var(--dx-focus-ring, rgba(37, 99, 235, 0.22)); }
+.voucher-page .dx-select-trigger.input-field { padding-top: 0; padding-bottom: 0; }
+.complete-profile-input-wrap .dx-select-trigger {
+    width: 100%;
+    height: 44px;
+    border: 1px solid #b9cde6;
+    border-radius: 12px;
+    background: #ffffff;
+    color: #122847;
+    font-size: 0.95rem;
+    padding: 11px 12px 11px 40px;
+}
+.complete-profile-input-wrap .dx-select-trigger:focus-visible,
+.complete-profile-input-wrap .dx-select-trigger.is-open { border-color: #1773e6; background: #f8fcff; box-shadow: 0 0 0 3px rgba(23, 115, 230, 0.15); }
+:root[data-theme='dark'] .complete-profile-input-wrap .dx-select-trigger { background: var(--surface-2); color: var(--text-strong); border-color: var(--border); }
+
+/* A dropdown that is a button in disguise ("Resume a draft"): nothing is "selected", the label IS
+   the point. Full-strength text, a tinted body and an accent border, so it never reads as
+   disabled. */
+.dx-select-trigger.dx-select-action {
+    background-color: color-mix(in srgb, var(--primary) 7%, var(--surface, #fff));
+    border-color: color-mix(in srgb, var(--primary) 40%, var(--border, #d7dee9));
+    font-weight: 600;
+}
+.dx-select-action .dx-select-value.is-placeholder { color: var(--text-strong, #0f172a); }
+.dx-select-action .dx-select-chev { color: var(--primary); }
+.dx-select-trigger.dx-select-action:hover:not(:disabled) { background-color: color-mix(in srgb, var(--primary) 12%, var(--surface, #fff)); border-color: var(--primary); }
+
+/* The hidden mirror that gives native `required` validation a field to complain about. */
+.dx-select-mirror { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+
+/* ---------- The list ---------- */
+.dx-sel-pop {
+    position: fixed;
+    z-index: 3600;
+    box-sizing: border-box;
+    max-width: min(480px, 94vw);
+    padding: 6px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--dx-glass-fill-strong, var(--surface));
+    -webkit-backdrop-filter: var(--dx-glass-blur, blur(18px) saturate(165%));
+    backdrop-filter: var(--dx-glass-blur, blur(18px) saturate(165%));
+    border: 1px solid var(--dx-glass-line, var(--border));
+    box-shadow:
+        inset 0 1px 0 var(--dx-lit, rgba(255, 255, 255, 0.7)),
+        0 26px 50px -20px rgba(15, 23, 42, 0.4),
+        0 8px 16px -8px rgba(15, 23, 42, 0.18);
+    transform-origin: top center;
+}
+.dx-sel-pop.is-up { transform-origin: bottom center; }
+.dx-sel-list {
+    position: relative;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent) transparent;
+}
+.dx-sel-glide {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    z-index: 0;
+    height: 36px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 20%, transparent);
+    opacity: 0;
+    pointer-events: none;
+}
+.dx-sel-glide[data-on='1'] { opacity: 1; }
+
+.dx-sel-item {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    color: var(--text-body, #334155);
+    font-size: 0.92rem;
+    line-height: 1.3;
+    cursor: pointer;
+    user-select: none;
+}
+.dx-sel-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dx-sel-item.is-selected { color: var(--primary); font-weight: 600; }
+.dx-sel-item[data-active='true']:not(.is-disabled) { color: var(--primary); }
+.dx-sel-item.is-disabled { opacity: 0.4; cursor: not-allowed; }
+.dx-sel-check { flex: none; opacity: 0; color: var(--primary); }
+.dx-sel-item.is-selected .dx-sel-check { opacity: 1; }
+.dx-sel-group {
+    padding: 10px 12px 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text-muted, #64748b);
+}
+
+/* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-select-trigger { transition: border-color 160ms ease-out, box-shadow 200ms ease-out, background-color 160ms ease-out; }
+    .dx-select-chev { transition: transform 260ms var(--dx-ease-out, ease-out), color 160ms ease-out; }
+    .dx-select-trigger.is-open .dx-select-chev { transform: rotate(180deg); }
+
+    .dx-sel-pop { animation: dx-sel-in 340ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)); }
+    @keyframes dx-sel-in { from { opacity: 0; transform: translateY(-8px) scale(0.96, 0.9); } }
+    .dx-sel-pop.is-up { animation-name: dx-sel-in-up; }
+    @keyframes dx-sel-in-up { from { opacity: 0; transform: translateY(8px) scale(0.96, 0.9); } }
+    .dx-sel-pop.is-closing { animation: dx-sel-out 130ms ease-in forwards; }
+    @keyframes dx-sel-out { to { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+
+    /* Items rise in one after another. */
+    .dx-sel-item { animation: dx-sel-item-in 280ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 20ms + 50ms); }
+    @keyframes dx-sel-item-in { from { opacity: 0; transform: translateY(7px); } }
+
+    /* The glide, and the check drawing itself in. */
+    .dx-sel-glide { transition: transform 190ms var(--dx-ease-out, cubic-bezier(0.2, 0.8, 0.3, 1)), height 150ms ease-out, opacity 120ms ease-out; }
+    .dx-sel-check path { stroke-dasharray: 24; stroke-dashoffset: 0; }
+    .dx-sel-item.is-selected .dx-sel-check path { animation: dx-sel-check 360ms 180ms ease-out backwards; }
+    @keyframes dx-sel-check { from { stroke-dashoffset: 24; } }
+}

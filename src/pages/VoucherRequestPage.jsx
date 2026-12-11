@@ -7,23 +7,21 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import '../voucher-styles.css';
 import { getVendorNames } from '../utils/vendorList';
 import { formatDateTimeShort, toDateInputValue } from '../utils/datetime';
+import Select from '../components/Select';
+import FormProgress from '../components/FormProgress';
+import PoLiveBudget from '../components/PoLiveBudget';
+import InvoiceReader from '../components/InvoiceReader';
+import { summariseReading } from '../utils/invoiceReading';
+import { showField } from '../utils/showField';
+import { ClaimSentOverlay } from '../components/DecisionOverlays';
+import FileDrop from '../components/FileDrop';
+import InvoiceBeside from '../components/InvoiceBeside';
+import { useFindOnInvoice } from '../utils/useFindOnInvoice';
+import { SectionHead, AllocationMeter } from '../components/ClaimFormParts';
+import ClaimQuickBar from '../components/ClaimQuickBar';
+import Collapse from '../components/Collapse';
+import { Eye, RotateCcw, ScanLine } from 'lucide-react';
 
-// Animated PDF-extraction step sequence (visual only — overlays the real extract call).
-const EXTRACT_STEPS = [
-    '📄 Reading PDF…',
-    '🧠 AI detecting Invoice Number…',
-    '🏢 Reading Vendor Name…',
-    '📅 Extracting Invoice Date…',
-    '💰 Detecting Amount…',
-    '📑 Reading GST Details…',
-    '✅ Extraction Complete',
-];
-const formatFileSize = (bytes) => {
-    if (bytes == null) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
 
 const CLAIM_DATE_LOOKBACK_DAYS = 15;
 const INVOICE_DATE_LOOKBACK_DAYS = 15;
@@ -52,6 +50,28 @@ const getMinOutdoorDateValue = () => {
 };
 
 const normalizePoNumber = (value) => String(value || '').trim().toUpperCase();
+
+// Buttons the bottom bar mirrors (it clicks these, so they behave exactly as the originals).
+const CLAIM_FORM_ACTIONS = [
+    { label: 'Submit Claim Request', selector: '[data-fp-action="submit"]', primary: true },
+    { label: 'Save as Draft', selector: '[data-fp-action="draft"]' },
+];
+
+// The Project Details columns, all required (they are starred in the table, counted by the progress
+// tracker and checked on submit). A row nobody has typed in is ignored; once a row is started, every
+// column of it is needed.
+const MATERIAL_FIELDS = [
+    ['descriptionOfMaterial', 'Description of Materials'],
+    ['quantity', 'Quantity'],
+    ['amount', 'Basic Amount'],
+    ['projectCode', 'Project/Debit Code'],
+    ['projectName', 'Project Name'],
+];
+const NUMERIC_MATERIAL_FIELDS = ['quantity', 'amount'];
+const rowStarted = (row) => MATERIAL_FIELDS.some(([key]) => String(row?.[key] ?? '').trim() !== '');
+const rowFieldFilled = (row, key) => (NUMERIC_MATERIAL_FIELDS.includes(key)
+    ? parseFloat(row?.[key]) > 0
+    : String(row?.[key] ?? '').trim() !== '');
 
 const VoucherRequestPage = () => {
     let authContext;
@@ -126,9 +146,11 @@ const VoucherRequestPage = () => {
     ]);
 
     const [attachmentFile, setAttachmentFile] = useState(null);
-    // Visual-only extraction progress: -1 idle, 0..5 processing steps, 6 complete.
-    const [extractStep, setExtractStep] = useState(-1);
-    const wasExtractingRef = useRef(false);
+    // Read after the reading request returns, when the values from the click are out of date.
+    const attachmentRef = useRef(null);
+    attachmentRef.current = attachmentFile;
+    const formDataRef = useRef(formData);
+    formDataRef.current = formData;
     const [managers, setManagers] = useState([]);
     const [finalApprovers, setFinalApprovers] = useState([]);
 
@@ -138,6 +160,7 @@ const VoucherRequestPage = () => {
     const [savingDraft, setSavingDraft] = useState(false);
     const [draftStatus, setDraftStatus] = useState(''); // e.g. "Saved 2:04 PM"
     const [gstRate, setGstRate] = useState('');
+    const [grossAuto, setGrossAuto] = useState(false); // Gross is currently derived from Basic + the typed GST rate
     const [duplicateInfo, setDuplicateInfo] = useState(null); // possible duplicate invoice
     const autoSaveTimer = useRef(null);
     const dupTimer = useRef(null);
@@ -147,29 +170,22 @@ const VoucherRequestPage = () => {
 
 
     const [submitting, setSubmitting] = useState(false);
+    // Set for a few seconds after a claim is submitted: the "your claim is on its way" card (see DecisionOverlays).
+    const [sentInfo, setSentInfo] = useState(null);
+    const formRef = useRef(null);
+    const layoutRef = useRef(null);       // the form and, beside it, the attached invoice
+    const invoiceRef = useRef(null);
+    // The field being checked has its value highlighted on the invoice.
+    const finder = useFindOnInvoice(formData);
     const [isExtracting, setIsExtracting] = useState(false);
+    const [reading, setReading] = useState(null);          // what InvoiceReader shows
+    const [fromInvoice, setFromInvoice] = useState({});    // field -> value the invoice put there
+    // A different file, or none: what was said about the last one no longer applies.
+    useEffect(() => { setReading(null); setFromInvoice({}); }, [attachmentFile]);
     const [success, setSuccess] = useState('');
     const [error, setError] = useState('');
     const [extractedLines, setExtractedLines] = useState([]);
 
-    // Drive the animated extraction step sequence off the real isExtracting flag.
-    useEffect(() => {
-        if (isExtracting) {
-            wasExtractingRef.current = true;
-            setExtractStep(0);
-            const id = setInterval(() => {
-                setExtractStep((s) => (s < EXTRACT_STEPS.length - 2 ? s + 1 : s)); // hold at last processing step
-            }, 280);
-            return () => clearInterval(id);
-        }
-        if (wasExtractingRef.current) {
-            wasExtractingRef.current = false;
-            setExtractStep(EXTRACT_STEPS.length - 1); // ✅ Extraction Complete
-            const t = setTimeout(() => setExtractStep(-1), 1100);
-            return () => clearTimeout(t);
-        }
-        return undefined;
-    }, [isExtracting]);
     const [poSuppliers, setPoSuppliers] = useState([]);
     const [poOptions, setPoOptions] = useState([]);
     const [poLookup, setPoLookup] = useState({});
@@ -334,13 +350,15 @@ const VoucherRequestPage = () => {
             const res = await fetch('/api/jcc/last-claim', { headers: authHeaders() });
             if (!res.ok) throw new Error('No previous claim');
             const data = await res.json();
-            if (!data.prefill) { setError('No previous claim found to repeat.'); return; }
+            if (!data.prefill) { setError('No previous claim found to repeat.'); return false; }
             applyPrefill(data.prefill);
             setSuccess(`Cloned from ${data.fromJcc || 'your last claim'}. Update the invoice number, date and amount.`);
             setTimeout(() => setSuccess(''), 7000);
+            return true;
         } catch (err) {
             console.error('Repeat last claim error:', err);
             setError('Could not load your last claim.');
+            return false;
         }
     };
 
@@ -378,14 +396,41 @@ const VoucherRequestPage = () => {
     // was answering a question nobody asked. It fires only on click — applying as the
     // rate is typed would overwrite Gross mid-keystroke ("1" before "18"), which is the
     // same class of bug as the old automatic 1.18 fill.
-    const applyGstToGross = () => {
-        const r = parseFloat(gstRate);
-        const basic = parseFloat(formData.basicAmount);
-        if (!(r >= 0) || !(basic > 0)) return;
+    // Gross follows Basic ONLY while the person has typed a GST rate, and only until they type Gross
+    // themselves. With no rate typed nothing is ever filled (the old automatic 1.18 fill misstated tax).
+    const grossFrom = (basic, rate) => {
+        const b = parseFloat(basic);
+        const r = parseFloat(rate);
+        return b > 0 && r >= 0 ? (b * (1 + r / 100)).toFixed(2) : null;
+    };
+    const handleBasicChange = (e) => {
+        handleChange(e);
+        const next = grossAuto ? grossFrom(e.target.value, gstRate) : null;
+        if (next !== null) setFormData((prev) => ({ ...prev, grossAmount: next }));
+    };
+    const handleRateChange = (e) => {
+        const rate = e.target.value;
+        setGstRate(rate);
         formTouched.current = true;
-        setFormData(prev => ({ ...prev, grossAmount: (basic * (1 + r / 100)).toFixed(2) }));
+        const next = grossFrom(formData.basicAmount, rate);
+        if (next !== null) {
+            setGrossAuto(true);
+            setFormData((prev) => ({ ...prev, grossAmount: next }));
+        } else {
+            setGrossAuto(false);
+        }
+    };
+    const handleGrossChange = (e) => {
+        setGrossAuto(false);
+        handleChange(e);
     };
 
+
+    // A field keeps its "From invoice" mark only while it still holds what the invoice put there.
+    const invoiceMark = (field) => (fromInvoice[field] && String(formData[field]) === String(fromInvoice[field]) ? ' is-from-invoice' : '');
+
+    // by data-field: the date picker has no element carrying the field name
+    const goToField = (field) => showField(document.querySelector(`.input-group[data-field="${field}"]`));
 
     const handleExtractWithPDF = async () => {
         if (!attachmentFile) {
@@ -400,9 +445,13 @@ const VoucherRequestPage = () => {
             return;
         }
 
+        const file = attachmentFile;
+        const stale = () => attachmentRef.current !== file;   // another file was chosen meanwhile
         setIsExtracting(true);
         setError('');
         setSuccess('');
+        setReading({ phase: 'reading' });
+        const seen = new Promise((resolve) => setTimeout(resolve, 1100));   // long enough to register
 
         try {
             const formDataToSend = new FormData();
@@ -427,6 +476,10 @@ const VoucherRequestPage = () => {
             }
 
             const data = await response.json();
+            await seen;
+            if (stale()) return;
+            const before = formDataRef.current;
+            const estimated = { ...(data.estimated || {}) };
 
             // ── Compute basicAmount and grossAmount from line items if backend didn't derive them ──
             const dataLineItems = data.lineItems || [];
@@ -439,9 +492,11 @@ const VoucherRequestPage = () => {
                 if (itemsSum > 0) {
                     if (!data.basicAmount || parseFloat(data.basicAmount) <= 0) {
                         data.basicAmount = itemsSum.toFixed(2);
+                        estimated.basicAmount = true;
                     }
                     if (!data.amount || parseFloat(data.amount) <= 0) {
                         data.amount = (parseFloat(data.basicAmount) * 1.18).toFixed(2);
+                        estimated.amount = true;
                     }
                 }
             }
@@ -481,34 +536,32 @@ const VoucherRequestPage = () => {
                 setMaterials(newMaterials);
             }
 
-            // Honest feedback: count how many key fields we actually captured.
-            const capturedFields = [data.vendorName, data.invoiceNumber, data.date, data.amount, data.poNumber].filter(v => v && String(v).trim());
-            const gotLineItems = data.lineItems && data.lineItems.length > 0;
-            const rawTextLen = (data.rawText || '').replace(/!\[.*?\]\(.*?\)/g, '').trim().length;
-
-            if (capturedFields.length === 0 && !gotLineItems) {
-                // Nothing usable came back — almost always a scanned copy the OCR couldn't read
-                setSuccess('');
-                setError(
-                    rawTextLen < 20
-                        ? '⚠ This looks like a scanned or photographed copy we could not read automatically. Please enter the Invoice Number, Date, Amount and PO manually below.'
-                        : '⚠ We could not confidently read the key fields from this file. Please check and enter the Invoice Number, Date, Amount and PO manually below.'
-                );
+            // Say what was really taken from the invoice, and mark those fields.
+            const poKnown = Boolean(poLookup[normalizePoNumber(data.poNumber)]);
+            const summary = summariseReading({ ...data, estimated }, {
+                before,
+                poKnown,
+                minDate: before.outdoorDuty ? (before.outdoorFrom || getMinOutdoorDateValue()) : getMinInvoiceDateValue(),
+                maxDate: getTodayDateValue(),
+            });
+            if (!summary.readable) {
+                setReading({ phase: 'failed', message: summary.message });
             } else {
-                const missing = [];
-                if (!data.invoiceNumber) missing.push('Invoice No.');
-                if (!data.date) missing.push('Date');
-                if (!data.amount) missing.push('Amount');
-                if (!data.poNumber) missing.push('PO');
-                const base = `✓ Extracted — Invoice: ${data.invoiceNumber || '—'} | Amount: ${data.amount || '—'} | Date: ${data.date || '—'} | PO: ${data.poNumber || '—'}`;
-                setError('');
-                setSuccess(missing.length ? `${base}. Please fill the remaining field(s) manually: ${missing.join(', ')}.` : base);
-                setTimeout(() => setSuccess(''), 9000);
+                setReading({ phase: 'done', summary });
+                setFromInvoice({
+                    supplier: data.vendorName,
+                    invoiceNumber: data.invoiceNumber,
+                    invoiceDate: data.date,
+                    basicAmount: data.basicAmount,
+                    grossAmount: data.amount,
+                    poNumber: !before.poNumber && poKnown ? data.poNumber : '',
+                });
             }
 
         } catch (err) {
             console.error(err);
-            setError(err.message);
+            await seen;
+            if (!stale()) setReading({ phase: 'failed', message: err.message });
         } finally {
             setIsExtracting(false);
         }
@@ -856,12 +909,18 @@ const VoucherRequestPage = () => {
         if (!String(formData.supplier || '').trim()) missing.push('Supplier');
         if (!String(formData.invoiceNumber || '').trim()) missing.push('Invoice Number');
         if (!String(formData.invoiceDate || '').trim()) missing.push('Invoice Date');
+        if (!String(formData.natureOfExpenses || '').trim()) missing.push('Nature of Expenses');
         if (!(parseFloat(formData.basicAmount) > 0)) missing.push('Basic Amount');
         if (!(parseFloat(formData.grossAmount) > 0)) missing.push('Gross Amount');
         if (!String(formData.approver1 || '').trim()) missing.push('Approver 1 (Manager)');
         if (!String(formData.approver2 || '').trim()) missing.push('Approver 2 (Final Approver)');
-        const hasMaterial = materials.some(m => parseFloat(m.amount) > 0);
-        if (!hasMaterial) missing.push('At least one Project/Material row with an amount');
+        const startedRows = materials.filter(rowStarted);
+        if (startedRows.length === 0) {
+            missing.push('At least one Project Details row');
+        } else {
+            const gaps = MATERIAL_FIELDS.filter(([key]) => startedRows.some((row) => !rowFieldFilled(row, key))).map(([, label]) => label);
+            if (gaps.length > 0) missing.push(`Project Details (${gaps.join(', ')})`);
+        }
         return missing;
     };
 
@@ -1110,9 +1169,12 @@ const VoucherRequestPage = () => {
             // Show success popup
             const voucherId = data.voucherId || 'Unknown';
             const jccId = data.jccNumber || (voucherId !== 'Unknown' ? `JCC${String(voucherId).padStart(4, '0')}` : voucherId);
-            const successMsg = `✅ JCC Voucher Created Successfully!\n\nJCC No.: ${jccId}\nSupplier: ${formData.supplier}\nAmount: ₹${formData.basicAmount}\n\nYour JCC request has been submitted for approval.`;
-
-            await dialog.alert(successMsg);
+            // The claim number is something to note down, so it is a card that stays until dismissed
+            // (or a few seconds), not a toast. Everything below waits for it, as it did for the OK button.
+            await new Promise((resolve) => {
+                setSentInfo({ jccNo: jccId, supplier: formData.supplier, amount: formData.basicAmount, resolve });
+            });
+            setSentInfo(null);
 
             setSuccess(`JCC request created successfully! JCC No.: ${jccId}`);
 
@@ -1159,10 +1221,10 @@ const VoucherRequestPage = () => {
             formTouched.current = false;
             setDraftStatus('');
 
-            // Redirect after delay
+            // Redirect (the sent card has already given the claim number its moment)
             setTimeout(() => {
                 navigate('/voucher-history');
-            }, 2000);
+            }, 300);
 
         } catch (err) {
             console.error('Error creating voucher:', err);
@@ -1174,44 +1236,24 @@ const VoucherRequestPage = () => {
 
     return (
         <div className="container page-shell voucher-page">
-            <div className="fade-in">
+            {sentInfo && <ClaimSentOverlay jccNo={sentInfo.jccNo} supplier={sentInfo.supplier} amount={sentInfo.amount} onDone={sentInfo.resolve} />}
+            <div ref={layoutRef} className="vr-layout">
+            <div className="fade-in vr-layout-main">
                 {/* Header */}
                 <div className="voucher-hero">
                     <h1>Create Claim Request</h1>
                     <p>Fill in the details below to submit a new claim request</p>
                 </div>
 
-                {/* Productivity toolbar: repeat last claim, resume a draft, auto-save status */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', margin: '0 0 1rem 0' }}>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={repeatLastClaim} title="Clone your most recent claim (vendor, PO, project, approvers)">
-                        🔁 Repeat last claim
-                    </button>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <select
-                            className="input-field"
-                            style={{ width: 'auto', minWidth: '200px', margin: 0 }}
-                            value=""
-                            onChange={(e) => { if (e.target.value) resumeDraft(Number(e.target.value)); }}
-                        >
-                            <option value="">📄 Resume a draft ({drafts.length})</option>
-                            {drafts.map(d => (
-                                <option key={d.id} value={d.id}>
-                                    {(d.title || 'Untitled')} — {formatDateTimeShort(d.updated_at)}
-                                </option>
-                            ))}
-                        </select>
-                        {draftId && (
-                            <button type="button" className="btn btn-outline btn-sm" title="Delete the current draft" onClick={() => deleteDraft(draftId, { confirm: true })}>
-                                🗑
-                            </button>
-                        )}
-                    </div>
-
-                    {draftStatus && (
-                        <span style={{ fontSize: '0.8rem', color: '#059669' }}>✓ {draftStatus}</span>
-                    )}
-                </div>
+                {/* Shortcuts: repeat last claim, resume a draft, auto-save status */}
+                <ClaimQuickBar
+                    onRepeat={repeatLastClaim}
+                    drafts={drafts}
+                    draftId={draftId}
+                    onResume={resumeDraft}
+                    onDelete={(id) => deleteDraft(id, { confirm: true })}
+                    status={draftStatus}
+                />
 
                 {success && (
                     <div className="voucher-alert voucher-alert-success">
@@ -1220,50 +1262,35 @@ const VoucherRequestPage = () => {
                 )}
 
                 {error && (
-                    <div className="voucher-alert voucher-alert-danger">
+                    <div key={error} className="voucher-alert voucher-alert-danger" role="alert">
                         {error}
                     </div>
                 )}
 
-                <form onSubmit={handleSubmit}>
+                <form ref={formRef} onSubmit={handleSubmit} {...finder.handlers}>
+                    <FormProgress rootRef={formRef} sectionSelector=".voucher-section-card" actions={CLAIM_FORM_ACTIONS} />
                     <div className="voucher-two-col">
                         {/* Initiator Details */}
                         <div className="glass-card voucher-section-card">
-                            <div className="voucher-section-head">
-                                <h3 className="voucher-section-head-title">Initiator Details</h3>
+                            <SectionHead n={1} title="Initiator Details" />
+
+                            {/* Who the claim is for: fixed, so a line, not three fields. */}
+                            <div className="vr-who">
+                                <span className="vr-avatar" aria-hidden="true">{(formData.claimedBy || '?').trim().charAt(0).toUpperCase()}</span>
+                                <div>
+                                    <div className="vr-who-label">Claiming as</div>
+                                    <div className="vr-who-name">{formData.claimedBy}</div>
+                                    <div className="vr-who-dept">Documentation &amp; Training</div>
+                                </div>
                             </div>
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.65rem', paddingBottom: '0.5rem' }}>
-                                <div className="input-group" style={{ marginBottom: 0 }}>
-                                    <label className="input-label">Name *</label>
-                                    <input
-                                        type="text"
-                                        name="claimedBy"
-                                        className="input-field voucher-readonly"
-                                        value={formData.claimedBy}
-                                        onChange={handleChange}
-                                        required
-                                        readOnly
-                                    />
-                                </div>
-
-                                <div className="input-group" style={{ marginBottom: 0 }}>
-                                    <label className="input-label">Department *</label>
-                                    <input
-                                        type="text"
-                                        name="department"
-                                        className="input-field voucher-readonly"
-                                        value="DOCUMENTATION & TRAINING"
-                                        readOnly
-                                    />
-                                </div>
-
+                            <div className="vr-stack">
                                 <div className="input-group" style={{ marginBottom: 0 }}>
                                     <label className="input-label">Department Code *</label>
                                     {/* Was a read-only input hardcoded to "3559" — not bound to
                                         formData and never submitted. With two codes in use the
                                         choice has to be made and recorded per voucher. */}
-                                    <select
+                                    <Select
                                         name="departmentCode"
                                         className="input-field"
                                         value={formData.departmentCode}
@@ -1273,7 +1300,7 @@ const VoucherRequestPage = () => {
                                         {DEPARTMENT_CODES.map((c) => (
                                             <option key={c} value={c}>{c}</option>
                                         ))}
-                                    </select>
+                                    </Select>
                                 </div>
 
                                 <div className="input-group" style={{ marginBottom: 0 }}>
@@ -1292,14 +1319,12 @@ const VoucherRequestPage = () => {
 
                         {/* Voucher Header */}
                         <div className="glass-card voucher-section-card">
-                            <div className="voucher-section-head">
-                                <h3 className="voucher-section-head-title">Claim Header</h3>
-                            </div>
+                            <SectionHead n={2} title="Claim Header" />
 
                             <div className="voucher-grid-2 voucher-claim-grid">
-                                <div className="input-group">
+                                <div className={`input-group${invoiceMark('supplier')}`} data-field="supplier" style={{ '--i': 0 }}>
                                     <label className="input-label">Supplier *</label>
-                                    <select
+                                    <Select
                                         name="supplier"
                                         className="input-field"
                                         value={formData.supplier}
@@ -1310,12 +1335,12 @@ const VoucherRequestPage = () => {
                                         {supplierOptions.map((vendor) => (
                                             <option key={vendor} value={vendor}>{vendor}</option>
                                         ))}
-                                    </select>
+                                    </Select>
                                 </div>
 
-                                <div className="input-group">
+                                <div className={`input-group${invoiceMark('poNumber')}`} data-field="poNumber" style={{ '--i': 1 }}>
                                     <label className="input-label">PO No.</label>
-                                    <select
+                                    <Select
                                         name="poNumber"
                                         className="input-field"
                                         value={formData.poNumber}
@@ -1346,31 +1371,25 @@ const VoucherRequestPage = () => {
                                                 </option>
                                             );
                                         })}
-                                    </select>
+                                    </Select>
                                 </div>
 
 
-                                <div className="input-group">
-                                    <label className="input-label">Buyer Name</label>
-                                    <input
-                                        type="text"
-                                        name="buyerName"
-                                        className="input-field voucher-readonly"
-                                        value={formData.buyerName}
-                                        readOnly
-                                    />
-                                </div>
-
-                                <div className="input-group">
-                                    <label className="input-label">Buyer Email</label>
-                                    <div className="input-field voucher-readonly" style={{ wordBreak: 'break-word', lineHeight: '1.6' }}>
-                                        {formData.buyerEmail || '-'}
+                                {/* The buyer comes from the PO, so it is shown once a PO has supplied one. */}
+                                {(formData.buyerName || formData.buyerEmail) && (
+                                    <div className="input-group full-span" style={{ marginBottom: 0 }}>
+                                        <div className="vr-buyer">
+                                            <span className="vr-buyer-label">Buyer</span>
+                                            <span className="vr-buyer-main">
+                                                <b>{formData.buyerName || '—'}</b>{formData.buyerEmail ? <> · {formData.buyerEmail}</> : null}
+                                            </span>
+                                        </div>
                                     </div>
-                                </div>
+                                )}
 
                                 <div className="input-group">
                                     <label className="input-label">Expense Booking Location *</label>
-                                    <select
+                                    <Select
                                         name="expenseBookingLocation"
                                         className="input-field"
                                         value={formData.expenseBookingLocation}
@@ -1380,7 +1399,7 @@ const VoucherRequestPage = () => {
                                         <option value="">Select Location</option>
                                         <option value="POWAI">POWAI</option>
                                         <option value="TALEGAON">TALEGAON</option>
-                                    </select>
+                                    </Select>
                                 </div>
 
                                 <div className="input-group full-span">
@@ -1400,10 +1419,10 @@ const VoucherRequestPage = () => {
 
                     {/* Invoice Details - Full Width */}
                     <div className="glass-card voucher-section-card" style={{ marginBottom: 'var(--spacing-xl)' }}>
-                        <h3 className="voucher-section-head-title mb-lg">Invoice Details</h3>
+                        <SectionHead n={3} title="Invoice Details" />
 
                         <div className="voucher-grid-3">
-                            <div className="input-group">
+                            <div className={`input-group${invoiceMark('invoiceNumber')}`} data-field="invoiceNumber" style={{ '--i': 2 }}>
                                 <label className="input-label">Invoice Number *</label>
                                 <input
                                     type="text"
@@ -1428,7 +1447,7 @@ const VoucherRequestPage = () => {
                                 )}
                             </div>
 
-                            <div className="input-group">
+                            <div className={`input-group${invoiceMark('invoiceDate')}`} data-field="invoiceDate" style={{ '--i': 3 }}>
                                 <label className="input-label">Invoice Date *</label>
                                 <DatePicker
                                     name="invoiceDate"
@@ -1441,12 +1460,13 @@ const VoucherRequestPage = () => {
                             </div>
 
                             <div className="input-group">
-                                <label className="input-label">Nature of Expenses</label>
-                                <select
+                                <label className="input-label">Nature of Expenses *</label>
+                                <Select
                                     name="natureOfExpenses"
                                     className="input-field"
                                     value={formData.natureOfExpenses}
                                     onChange={handleChange}
+                                    required
                                 >
                                     <option value="">Select Category</option>
                                     <option value="Materials">Materials</option>
@@ -1455,7 +1475,7 @@ const VoucherRequestPage = () => {
                                     <option value="Utilities">Utilities</option>
                                     <option value="Travel">Travel</option>
                                     <option value="Other">Other</option>
-                                </select>
+                                </Select>
                             </div>
                         </div>
 
@@ -1481,7 +1501,7 @@ const VoucherRequestPage = () => {
                                 </span>
                             </label>
 
-                            {formData.outdoorDuty && (
+                            <Collapse open={formData.outdoorDuty}>
                                 <div className="voucher-grid-3" style={{ marginTop: 'var(--spacing-md)' }}>
                                     <div className="input-group">
                                         <label className="input-label">Outdoor Duty From *</label>
@@ -1518,139 +1538,129 @@ const VoucherRequestPage = () => {
                                         />
                                     </div>
                                 </div>
-                            )}
+                            </Collapse>
                         </div>
 
-                        <div className="voucher-grid-2" style={{ marginTop: 'var(--spacing-lg)' }}>
-                            <div className="input-group">
-                                <label className="input-label">Basic Amount * (₹)</label>
-                                <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', margin: '-4px 0 6px 0' }}>
-                                    Amount <strong>before</strong> tax — the value shown as “Taxable Value” / “Sub-total” (excluding GST).
-                                </span>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    name="basicAmount"
-                                    className="input-field"
-                                    value={formData.basicAmount}
-                                    onChange={handleChange}
-                                    placeholder="e.g. 10000.00 (before GST)"
-                                    required
-                                />
+                        <div style={{ marginTop: 'var(--spacing-lg)' }}>
+                            <p className="vr-help">Basic is the amount before tax. Gross is the invoice total with tax.</p>
+                            <div className="vr-money">
+                                <div className={`input-group${invoiceMark('basicAmount')}`} data-field="basicAmount" style={{ '--i': 4 }}>
+                                    <label className="input-label">Basic Amount * (₹)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        name="basicAmount"
+                                        className="input-field"
+                                        value={formData.basicAmount}
+                                        onChange={handleBasicChange}
+                                        placeholder="e.g. 10000.00"
+                                        required
+                                    />
+                                </div>
+
+                                {/* Optional: type the rate and Gross is worked out for you. The rate is typed, not
+                                    picked, because vendors charge 6%, 7.5% and other values a fixed list would reject. */}
+                                <div className="input-group">
+                                    <label className="input-label">GST rate <span className="vr-opt">(optional)</span></label>
+                                    <div className="vr-suffix">
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            max="100"
+                                            className="input-field"
+                                            value={gstRate}
+                                            onChange={handleRateChange}
+                                            placeholder="e.g. 18"
+                                            aria-label="GST rate percent"
+                                        />
+                                        <span aria-hidden="true">%</span>
+                                    </div>
+                                </div>
+
+                                <div className={`input-group${invoiceMark('grossAmount')}`} data-field="grossAmount" style={{ '--i': 5 }}>
+                                    <label className="input-label">
+                                        Gross Amount * (₹)
+                                        {grossAuto && <span className="vr-auto" title="Worked out from Basic and the GST rate. Type here to change it.">Basic + {gstRate}% GST</span>}
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        name="grossAmount"
+                                        className={`input-field${parseFloat(formData.grossAmount) > 0 && parseFloat(formData.basicAmount) > 0 && parseFloat(formData.grossAmount) < parseFloat(formData.basicAmount) ? ' is-invalid' : ''}`}
+                                        value={formData.grossAmount}
+                                        onChange={handleGrossChange}
+                                        placeholder="e.g. 11800.00"
+                                        required
+                                    />
+                                </div>
                             </div>
 
-                            <div className="input-group">
-                                <label className="input-label">Gross Amount (₹)</label>
-                                <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', margin: '-4px 0 6px 0' }}>
-                                    Total <strong>including</strong> tax — the final “Invoice Total” / “Grand Total” (basic + GST).
-                                </span>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    name="grossAmount"
-                                    className="input-field"
-                                    value={formData.grossAmount}
-                                    onChange={handleChange}
-                                    placeholder="e.g. 11800.00 (with GST)"
-                                />
-                            </div>
-                        </div>
+                            {/* Live tax hint — reassures the user they filled the two amounts the right way round */}
+                            {(() => {
+                                const basic = parseFloat(formData.basicAmount);
+                                const gross = parseFloat(formData.grossAmount);
+                                if (!(basic > 0) || !(gross > 0)) return null;
+                                if (gross < basic) {
+                                    return (
+                                        <p className="vr-hint is-bad">
+                                            ⚠ Gross (₹{gross.toLocaleString()}) is less than Basic (₹{basic.toLocaleString()}). Gross must include tax, so it should be higher — you may have swapped the two.
+                                        </p>
+                                    );
+                                }
+                                const tax = gross - basic;
+                                // Two decimals, not one: 7.5% and 2.25% are real rates, and
+                                // rounding them to 8% or 2% would misreport what was charged.
+                                const pct = (tax / basic) * 100;
+                                // Implausible, not merely unusual. 6% and 7.5% are ordinary;
+                                // 340% is a typo. Flagged, never blocked — real invoices carry
+                                // cess, mixed rates and rounding that no rule should reject.
+                                const implausible = pct > 100;
+                                return (
+                                    <p className={`vr-hint ${implausible ? 'is-warn' : 'is-ok'}`}>
+                                        {implausible ? '⚠' : '✓'} GST / Tax = Gross − Basic = ₹
+                                        {tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {' '}({pct.toFixed(2)}% of Basic)
+                                        {implausible && ' — that is unusually high; check the two amounts are the right way round.'}
+                                    </p>
+                                );
+                            })()}
 
-                        {/* An optional calculator, not a rule. For someone whose invoice
-                            shows only the pre-tax figure. The rate is typed rather than
-                            picked from a list, because vendors charge 6%, 7.5% and other
-                            values a statutory list would reject. Applying on click rather
-                            than on change is deliberate: filling as the rate is typed
-                            would write Gross at 1% on the way to 18%. */}
-                        <div style={{ marginTop: '0.9rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontSize: '0.82rem', color: 'var(--text-body)' }}>
-                                No Gross on the invoice? Add GST @
-                            </span>
-                            <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                max="100"
-                                value={gstRate}
-                                onChange={(e) => setGstRate(e.target.value)}
-                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyGstToGross(); } }}
-                                placeholder="18"
-                                aria-label="GST rate percent"
-                                style={{
-                                    width: '72px', padding: '4px 8px', fontSize: '0.82rem',
-                                    border: '1px solid var(--border-strong)', borderRadius: '6px',
-                                    background: 'var(--surface)', color: 'var(--text-body)',
-                                }}
+                            {/* Whether this claim fits the PO, shown while typing instead of only at Submit.
+                                Gross, or Basic until Gross is entered: the amount Submit checks. */}
+                            <PoLiveBudget
+                                poNumber={formData.poNumber}
+                                claimAmount={parseFloat(formData.grossAmount) || parseFloat(formData.basicAmount) || 0}
+                                fromBasic={!(parseFloat(formData.grossAmount) > 0)}
                             />
-                            <span style={{ fontSize: '0.82rem', color: 'var(--text-body)' }}>%</span>
-                            <button type="button" className="btn btn-sm btn-primary"
-                                    style={{ padding: '3px 14px', fontSize: '0.78rem' }}
-                                    disabled={!(parseFloat(gstRate) >= 0) || !(parseFloat(formData.basicAmount) > 0)}
-                                    title="Fills Gross Amount with Basic + GST"
-                                    onClick={applyGstToGross}>
-                                Apply
-                            </button>
                         </div>
-
-                        {/* Live tax hint — reassures the user they filled the two amounts the right way round */}
-                        {(() => {
-                            const basic = parseFloat(formData.basicAmount);
-                            const gross = parseFloat(formData.grossAmount);
-                            if (!(basic > 0) || !(gross > 0)) {
-                                return (
-                                    <p style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-faint)' }}>
-                                        Tip: Basic is the pre-tax amount; Gross is the full invoice total. Gross is always the larger of the two.
-                                    </p>
-                                );
-                            }
-                            if (gross < basic) {
-                                return (
-                                    <p style={{ marginTop: '0.75rem', fontSize: '0.82rem', color: '#B91C1C', fontWeight: 500 }}>
-                                        ⚠ Gross (₹{gross.toLocaleString()}) is less than Basic (₹{basic.toLocaleString()}). Gross must include tax, so it should be higher — you may have swapped the two.
-                                    </p>
-                                );
-                            }
-                            const tax = gross - basic;
-                            // Two decimals, not one: 7.5% and 2.25% are real rates, and
-                            // rounding them to 8% or 2% would misreport what was charged.
-                            const pct = (tax / basic) * 100;
-                            // Implausible, not merely unusual. 6% and 7.5% are ordinary;
-                            // 340% is a typo. Flagged, never blocked — real invoices carry
-                            // cess, mixed rates and rounding that no rule should reject.
-                            const implausible = pct > 100;
-                            return (
-                                <p style={{ marginTop: '0.75rem', fontSize: '0.82rem', fontWeight: 500,
-                                            color: implausible ? '#B45309' : '#047857' }}>
-                                    {implausible ? '⚠' : '✓'} GST / Tax = Gross − Basic = ₹
-                                    {tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    {' '}({pct.toFixed(2)}% of Basic)
-                                    {implausible && ' — that is unusually high; check the two amounts are the right way round.'}
-                                </p>
-                            );
-                        })()}
                     </div>
 
                     {/* Project Details & Attachment */}
                     <div className="glass-card voucher-section-card" style={{ marginBottom: 'var(--spacing-xl)' }}>
-                        <div style={{ marginBottom: 'var(--spacing-md)' }}>
-                            <h3 className="voucher-section-head-title" style={{ margin: 0 }}>Project Details</h3>
-                        </div>
+                        <SectionHead n={4} title="Project Details" />
 
                         {/* Compact Materials Table */}
                         <div style={{ overflowX: 'auto', maxHeight: '300px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '8px', marginBottom: '1rem' }}>
                             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                                 <thead style={{ position: 'sticky', top: 0, zIndex: 1, background: 'var(--surface-2)' }}>
                                     <tr style={{ textAlign: 'left', borderBottom: '2px solid var(--border)' }}>
-                                        <th style={{ padding: '8px', minWidth: '200px', color: 'var(--text-body)', fontWeight: 600 }}>Description of Materials</th>
-                                        <th style={{ padding: '8px', width: '90px', color: 'var(--text-body)', fontWeight: 600 }}>Quantity</th>
-                                        <th style={{ padding: '8px', width: '120px', color: 'var(--text-body)', fontWeight: 600 }}>Basic Amount (₹)</th>
-                                        <th style={{ padding: '8px', width: '150px', color: 'var(--text-body)', fontWeight: 600 }}>Project/Debit Code</th>
-                                        <th style={{ padding: '8px', width: '150px', color: 'var(--text-body)', fontWeight: 600 }}>Project Name</th>
+                                        <th style={{ padding: '8px', minWidth: '200px', color: 'var(--text-body)', fontWeight: 600 }}>Description of Materials *</th>
+                                        <th style={{ padding: '8px', width: '90px', color: 'var(--text-body)', fontWeight: 600 }}>Quantity *</th>
+                                        <th style={{ padding: '8px', width: '120px', color: 'var(--text-body)', fontWeight: 600 }}>Basic Amount * (₹)</th>
+                                        <th style={{ padding: '8px', width: '150px', color: 'var(--text-body)', fontWeight: 600 }}>Project/Debit Code *</th>
+                                        <th style={{ padding: '8px', width: '150px', color: 'var(--text-body)', fontWeight: 600 }}>Project Name *</th>
                                         <th style={{ padding: '8px', width: '50px', textAlign: 'center', color: 'var(--text-body)', fontWeight: 600 }}>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {materials.map((material, index) => (
+                                    {materials.map((material, index) => {
+                                        // Required: every started row, or the first row while nothing has been typed yet.
+                                        const needed = rowStarted(material) || (index === 0 && !materials.some(rowStarted));
+                                        const must = (label) => (needed
+                                            ? { required: true, 'data-fp-required': '', 'data-fp-label': materials.length > 1 ? `${label} (row ${index + 1})` : label }
+                                            : {});
+                                        return (
                                         <tr key={index} style={{ borderBottom: '1px solid var(--surface-3)' }}>
                                             <td style={{ padding: '4px 8px' }}>
                                             <input
@@ -1661,6 +1671,7 @@ const VoucherRequestPage = () => {
                                                     value={material.descriptionOfMaterial || ''}
                                                     onChange={(e) => handleMaterialChange(index, 'descriptionOfMaterial', e.target.value)}
                                                     placeholder="Description"
+                                                    {...must('Description of Materials')}
                                                 />
                                             </td>
                                             <td style={{ padding: '4px 8px' }}>
@@ -1674,6 +1685,7 @@ const VoucherRequestPage = () => {
                                                     value={material.quantity ?? ''}
                                                     onChange={(e) => handleMaterialChange(index, 'quantity', e.target.value)}
                                                     placeholder="0"
+                                                    {...must('Quantity')}
                                                 />
                                             </td>
                                             <td style={{ padding: '4px 8px' }}>
@@ -1686,6 +1698,7 @@ const VoucherRequestPage = () => {
                                                     value={material.amount}
                                                     onChange={(e) => handleMaterialChange(index, 'amount', e.target.value)}
                                                     placeholder="0.00"
+                                                    {...must('Line Basic Amount')}
                                                 />
                                             </td>
                                             <td style={{ padding: '4px 8px' }}>
@@ -1697,6 +1710,7 @@ const VoucherRequestPage = () => {
                                                     value={material.projectCode}
                                                     onChange={(e) => handleMaterialChange(index, 'projectCode', e.target.value)}
                                                     placeholder="Code"
+                                                    {...must('Project/Debit Code')}
                                                 />
                                             </td>
                                             <td style={{ padding: '4px 8px' }}>
@@ -1708,6 +1722,7 @@ const VoucherRequestPage = () => {
                                                     value={material.projectName}
                                                     onChange={(e) => handleMaterialChange(index, 'projectName', e.target.value)}
                                                     placeholder="Project Name"
+                                                    {...must('Project Name')}
                                                 />
                                             </td>
                                             <td style={{ padding: '4px 8px', textAlign: 'center' }}>
@@ -1723,10 +1738,16 @@ const VoucherRequestPage = () => {
                                                 )}
                                             </td>
                                         </tr>
-                                    ))}
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
+
+                        <AllocationMeter
+                            allocated={materials.reduce((n, m) => n + (parseFloat(m.amount) || 0), 0)}
+                            basic={parseFloat(formData.basicAmount) || 0}
+                        />
 
                         {/* Add New Entry Button */}
                         <button
@@ -1740,65 +1761,39 @@ const VoucherRequestPage = () => {
                         {/* Attachment */}
                         <div className="input-group" style={{ marginTop: 'var(--spacing-lg)' }}>
                             <label className="input-label">Attachment Invoice (Physical copy of the invoice to be submitted to the Buyer)</label>
-                            <div className="voucher-file-upload">
-                                <input
-                                    type="file"
-                                    name="attachment"
-                                    className="input-field"
-                                    onChange={(e) => setAttachmentFile(e.target.files[0])}
-                                    accept=".pdf,.jpg,.jpeg,.png"
-                                />
+                            <FileDrop
+                                name="attachment"
+                                file={attachmentFile}
+                                onFile={setAttachmentFile}
+                                accept=".pdf,.jpg,.jpeg,.png"
+                                hint="PDF, JPG or PNG"
+                            >
+                                <button type="button" className="filedrop-link" onClick={() => invoiceRef.current?.show()}>
+                                    <Eye size={15} aria-hidden="true" /> View
+                                </button>
                                 {attachmentFile && (String(attachmentFile.name).toLowerCase().endsWith('.pdf') || String(attachmentFile.type).toLowerCase() === 'application/pdf') && (
                                     <button
                                         type="button"
                                         onClick={handleExtractWithPDF}
                                         disabled={isExtracting}
-                                        className="btn btn-outline voucher-extract-btn"
-                                        style={{ marginLeft: '10px' }}
+                                        className="btn btn-outline btn-sm voucher-extract-btn"
                                     >
-                                        {isExtracting ? '⏳ Extracting PDF...' : '📄 Extract from PDF'}
+                                        {isExtracting ? 'Reading…' : <><ScanLine size={15} aria-hidden="true" /> Extract from PDF</>}
                                     </button>
                                 )}
-                            </div>
-                            {attachmentFile && (
-                                <div className="voucher-file-card" key={`${attachmentFile.name}-${attachmentFile.size}`}>
-                                    <div className="voucher-file-card-icon">📄</div>
-                                    <div className="voucher-file-card-body">
-                                        <div className="voucher-file-card-name" title={attachmentFile.name}>{attachmentFile.name}</div>
-                                        <div className="voucher-file-card-meta">
-                                            Size: {formatFileSize(attachmentFile.size)}
-                                            <span className="voucher-file-card-ok"><span className="voucher-file-card-tick">✓</span> Selected</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
+                            </FileDrop>
 
-                            {extractStep >= 0 && (
-                                <div className="voucher-extract-steps">
-                                    <div className="voucher-extract-bar">
-                                        <div
-                                            className={`voucher-extract-bar-fill${extractStep === EXTRACT_STEPS.length - 1 ? ' is-complete' : ''}`}
-                                            style={{ width: `${((extractStep + 1) / EXTRACT_STEPS.length) * 100}%` }}
-                                        />
-                                    </div>
-                                    <ul className="voucher-extract-list">
-                                        {EXTRACT_STEPS.map((label, i) => {
-                                            const complete = extractStep === EXTRACT_STEPS.length - 1;
-                                            const done = complete ? i <= EXTRACT_STEPS.length - 1 : i < extractStep;
-                                            const active = !complete && i === extractStep;
-                                            const isFinal = i === EXTRACT_STEPS.length - 1;
-                                            return (
-                                                <li key={i} className={`voucher-extract-step${done ? ' is-done' : ''}${active ? ' is-active' : ''}${isFinal && complete ? ' is-final' : ''}`}>
-                                                    <span className="voucher-extract-dot">
-                                                        {(done || (isFinal && complete)) ? '✓' : active ? <span className="voucher-extract-spin" /> : ''}
-                                                    </span>
-                                                    <span className="voucher-extract-label">{label}</span>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                </div>
-                            )}
+                            <InvoiceReader
+                                reading={reading}
+                                onFill={goToField}
+                                onLines={() => {
+                                    const table = document.querySelector('.voucher-add-entry')?.parentElement?.querySelector('table');
+                                    showField(table?.parentElement, table?.querySelector('input'));
+                                }}
+                                onRetry={handleExtractWithPDF}
+                                onReplace={() => document.querySelector('input[type="file"][name="attachment"]')?.click()}
+                                onClose={() => setReading(null)}
+                            />
                         </div>
 
                         {extractedLines.length > 0 && (() => {
@@ -1855,12 +1850,12 @@ const VoucherRequestPage = () => {
 
                     {/* Approvers Section */}
                     <div className="glass-card voucher-section-card" style={{ marginBottom: 'var(--spacing-xl)' }}>
-                        <h3 className="voucher-section-head-title mb-lg">Approvers</h3>
+                        <SectionHead n={5} title="Approvers" />
 
                         <div className="voucher-grid-2">
                             <div className="input-group">
-                                <label className="input-label">REVIEWER *</label>
-                                <select
+                                <label className="input-label">Reviewer *</label>
+                                <Select
                                     name="approver1"
                                     className="input-field"
                                     value={formData.approver1}
@@ -1871,12 +1866,12 @@ const VoucherRequestPage = () => {
                                     {managers.map(m => (
                                         <option key={m.id} value={m.name}>{m.ps_number ? `${m.ps_number} - ` : ''}{m.name}</option>
                                     ))}
-                                </select>
+                                </Select>
                             </div>
 
                             <div className="input-group">
-                                <label className="input-label">APPROVER *</label>
-                                <select
+                                <label className="input-label">Approver *</label>
+                                <Select
                                     name="approver2"
                                     className="input-field"
                                     value={formData.approver2}
@@ -1887,7 +1882,7 @@ const VoucherRequestPage = () => {
                                     {finalApprovers.map(m => (
                                         <option key={m.id} value={m.name}>{m.ps_number ? `${m.ps_number} - ` : ''}{m.name}</option>
                                     ))}
-                                </select>
+                                </Select>
                             </div>
                         </div>
                     </div>
@@ -1896,6 +1891,7 @@ const VoucherRequestPage = () => {
                     <div className="voucher-submit-row">
                         <button
                             type="submit"
+                            data-fp-action="submit"
                             disabled={submitting}
                             className="btn btn-primary"
                         >
@@ -1905,22 +1901,29 @@ const VoucherRequestPage = () => {
                         <button
                             type="button"
                             onClick={() => saveDraft(false)}
+                            data-fp-action="draft"
                             disabled={savingDraft}
                             className="btn btn-outline"
                             title="Save your progress and finish later — nothing is submitted for approval"
                         >
-                            {savingDraft ? 'Saving…' : '💾 Save as Draft'}
+                            {savingDraft ? 'Saving…' : 'Save as Draft'}
                         </button>
 
                         <button
                             type="button"
-                            onClick={() => window.location.reload()}
-                            className="btn btn-outline"
+                            className="vr-reset"
+                            title="Clear everything on this form and start again"
+                            onClick={async () => {
+                                const ok = await dialog.confirm('Clear everything you have entered on this form?', { title: 'Reset form', confirmLabel: 'Reset' });
+                                if (ok) window.location.reload();
+                            }}
                         >
-                            Reset Form
+                            <RotateCcw size={14} aria-hidden="true" /> Reset form
                         </button>
                     </div>
                 </form>
+            </div>
+            <InvoiceBeside ref={invoiceRef} file={attachmentFile} layoutRef={layoutRef} find={finder.find} />
             </div>
         </div>
     );

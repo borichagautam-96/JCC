@@ -3,6 +3,8 @@ import DatePicker from '../components/DatePicker';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { useNavigate } from 'react-router-dom';
+import Select from '../components/Select';
+import EmptyState from '../components/EmptyState';
 
 const ProjectManagementPage = () => {
     const [projects, setProjects] = useState([]);
@@ -131,7 +133,7 @@ const ProjectManagementPage = () => {
     };
 
     const handleDelete = async (projectId) => {
-        const confirmed = await dialog.confirm('Are you sure you want to delete this project?');
+        const confirmed = await dialog.confirm('Are you sure you want to delete this project?', { title: 'Delete project', confirmLabel: 'Delete project' });
         if (!confirmed) return;
 
         try {
@@ -266,9 +268,7 @@ const ProjectManagementPage = () => {
                         <tbody>
                             {projects.length === 0 ? (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: '#999' }}>
-                                        No projects found. Create your first project.
-                                    </td>
+                                    <td colSpan="7" style={{ padding: 0 }}><EmptyState icon="inbox" title="No projects found. Create your first project." compact /></td>
                                 </tr>
                             ) : (
                                 projects.map(project => (
@@ -352,7 +352,7 @@ const ProjectManagementPage = () => {
                                     <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>
                                         Customer *
                                     </label>
-                                    <select
+                                    <Select
                                         value={formData.customer_id}
                                         onChange={(e) => setFormData({ ...formData, customer_id: e.target.value })}
                                         required
@@ -364,7 +364,7 @@ const ProjectManagementPage = () => {
                                                 {customer.customer_name} ({customer.customer_code})
                                             </option>
                                         ))}
-                                    </select>
+                                    </Select>
                                 </div>
 
                                 {/* Project Name - Full Width */}
@@ -424,7 +424,7 @@ const ProjectManagementPage = () => {
                                     <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 600 }}>
                                         Status
                                     </label>
-                                    <select
+                                    <Select
                                         value={formData.status}
                                         onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                                         style={{ width: '100%', padding: '0.5rem', border: '1px solid var(--border)', borderRadius: '4px' }}
@@ -432,7 +432,7 @@ const ProjectManagementPage = () => {
                                         <option value="active">Active</option>
                                         <option value="completed">Completed</option>
                                         <option value="on-hold">On Hold</option>
-                                    </select>
+                                    </Select>
                                 </div>
 
                                 {/* Start Date */}

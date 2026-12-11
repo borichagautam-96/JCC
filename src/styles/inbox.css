@@ -1,0 +1,61 @@
+/* Unsorted invoices (VendorUploadPage). Scoped under .th-page-shell so it wins over vendor-upload-taxhacker.css
+   whatever the load order, and built on tokens so light and dark share one definition. */
+
+.th-page-shell .th-unsorted-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px; }
+.th-page-shell .th-right-panel { position: sticky; top: 84px; align-self: start; }
+.th-page-shell .th-left-panel, .th-page-shell .th-right-panel { background: var(--surface, #fff); border-color: var(--border, #e2e8f0); }
+.th-page-shell .th-right-panel iframe { height: calc(100vh - 230px) !important; min-height: 460px; }
+.th-page-shell .th-right-panel h3 { font-size: 1.1rem; font-weight: 700; color: var(--text-strong); }
+
+/* numbered panel titles */
+.th-panel-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 1.1rem; font-weight: 700; color: var(--text-strong); }
+.th-step-n {
+    display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; font-size: 0.8rem; font-weight: 800;
+    color: var(--primary, #2563eb); background: color-mix(in srgb, var(--primary, #2563eb) 12%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary, #2563eb) 26%, transparent);
+}
+.th-panel-hint { margin-left: auto; font-size: 0.78rem; font-weight: 500; color: var(--text-muted, #64748b); }
+
+/* toolbar + file rows */
+.th-page-shell .th-file-toolbar { background: var(--surface-2, #f8fafc); border-color: var(--border, #e2e8f0); }
+.th-page-shell .th-add-files-btn { background: var(--surface, #fff); border-color: var(--border, #cbd5e1); color: var(--text-strong); }
+.th-page-shell .th-file-list { max-height: 260px; }
+.th-page-shell .th-file-item-row { gap: 6px; }
+.th-page-shell .th-file-item {
+    display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0.55rem 0.75rem; border-radius: 12px;
+    background: var(--surface, #fff); border-color: var(--border, #dbe3ee); color: var(--text-strong);
+}
+.th-page-shell .th-file-item:hover { background: var(--hover, #f8fafc); }
+.th-page-shell .th-file-item-active { padding: 0; background: color-mix(in srgb, var(--primary, #2563eb) 9%, var(--surface, #fff)); border-color: var(--primary, #2563eb); }
+.th-page-shell .th-file-item-active .th-file-item { background: transparent; border-color: transparent; }
+.th-file-ico { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; color: var(--primary, #2563eb); background: color-mix(in srgb, var(--primary, #2563eb) 11%, transparent); }
+.th-file-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.th-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-size: 0.9rem; }
+.th-file-sub { font-size: 0.74rem; font-weight: 500; color: var(--text-muted, #64748b); }
+.th-file-tag { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--text-muted, #64748b); background: color-mix(in srgb, var(--text-strong, #0f172a) 7%, transparent); }
+.th-file-tag.is-done { color: #047857; background: color-mix(in srgb, #10b981 16%, transparent); }
+[data-theme='dark'] .th-file-tag.is-done { color: #34d399; }
+.th-page-shell .th-file-delete-btn {
+    display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border-radius: 10px;
+    color: var(--text-muted, #64748b); background: transparent; border: 1px solid transparent;
+}
+.th-page-shell .th-file-delete-btn:hover { color: #b91c1c; background: color-mix(in srgb, #ef4444 12%, transparent); border-color: color-mix(in srgb, #ef4444 30%, transparent); }
+
+/* extract button: a calm outlined action, the submit is the primary one */
+.th-page-shell .th-btn-dark.voucher-extract-btn { margin-top: 12px; }
+
+/* form */
+.th-page-shell .th-analyze-form { border-top: 1px solid var(--border, #e2e8f0); padding-top: 18px; margin-top: 18px !important; }
+.th-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.th-assign-head { margin: 6px 0 10px; padding-top: 14px; border-top: 1px dashed var(--border, #e2e8f0); font-size: 0.82rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.th-submit-bar { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.th-submit { width: 100%; padding: 0.85rem 1rem; font-size: 1rem; font-weight: 700; }
+.th-submit-hint { text-align: center; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+
+@media (max-width: 1024px) {
+    .th-page-shell .th-unsorted-card { grid-template-columns: minmax(0, 1fr); }
+    .th-page-shell .th-right-panel { position: static; }
+    .th-page-shell .th-right-panel iframe { height: 70vh !important; }
+    .th-page-shell .th-right-panel > .flex, .th-page-shell .th-right-panel > .flex > .flex { flex-wrap: wrap; row-gap: 8px; }
+}
+@media (max-width: 520px) { .th-grid2 { grid-template-columns: 1fr; } }

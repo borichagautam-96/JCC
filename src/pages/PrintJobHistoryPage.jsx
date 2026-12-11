@@ -3,6 +3,11 @@ import DatePicker from '../components/DatePicker';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDateTime } from '../utils/datetime';
+import Select from '../components/Select';
+import PageHero from '../components/PageHero';
+import EmptyState from '../components/EmptyState';
+import { History } from 'lucide-react';
+import { format, subDays } from 'date-fns';
 
 // Coordinator job history.
 //
@@ -119,6 +124,28 @@ const PrintJobHistoryPage = () => {
     useEffect(() => { load(); }, [load]);
 
     const search = () => { setOffset(0); setApplied(draft); };
+    // Results follow the filters: dropdown and dates apply at once, typing waits a beat.
+    useEffect(() => {
+        if (JSON.stringify(draft) === JSON.stringify(applied)) return undefined;
+        const onlyTyping = draft.status === applied.status && draft.from === applied.from && draft.to === applied.to;
+        const t = setTimeout(() => { setOffset(0); setApplied(draft); }, onlyTyping ? 350 : 0);
+        return () => clearTimeout(t);
+    }, [draft, applied]);
+    const ISO = 'yyyy-MM-dd';
+    const quickRange = (days) => setDraft((d) => ({ ...d, from: format(days === 0 ? new Date() : subDays(new Date(), days), ISO), to: format(new Date(), ISO) }));
+    const activeRange = (days) => draft.to === format(new Date(), ISO) && draft.from === format(days === 0 ? new Date() : subDays(new Date(), days), ISO);
+
+    const exportCsv = () => {
+        const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [['Job No', 'Requestor', 'Project', 'Debit code', 'Docs', 'Status', 'Submitted', 'Annexure'].map(esc).join(',')];
+        rows.forEach((j) => lines.push([j.job_number || j.request_id, j.requestor_name, j.project_name, j.debit_code, j.document_count,
+            (STATUS_BADGE[j.status] || {}).label || j.status, formatDateTime(j.submitted_at || j.created_at), j.annexure_no].map(esc).join(',')));
+        const url = window.URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = 'job-history.csv';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+    };
     const reset = () => { setOffset(0); setDraft(EMPTY); setApplied(EMPTY); };
 
     const toggle = async (job) => {
@@ -173,27 +200,23 @@ const PrintJobHistoryPage = () => {
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header">
-                    <div>
-                        <h1 className="page-title">Job History</h1>
-                        <p className="page-subtitle">
-                            Every printing job handled at your site — searchable, whatever its status
-                        </p>
-                    </div>
-                </div>
+                <PageHero icon={History} title="Job History" sub="Every printing job handled at your site — searchable, whatever its status"
+                    stats={[{ label: 'Matching', value: total }]}>
+                    <button className="btn btn-outline" onClick={exportCsv} disabled={rows.length === 0}>Export CSV</button>
+                </PageHero>
 
                 <div className="glass-card" style={{ marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                        <div style={{ flex: '2 1 260px' }}>
+                    <div className="pt-filters" style={{ marginBottom: 0 }}>
+                        <div className="input-group is-wide">
                             <label className="input-label" htmlFor="jh-search">Search</label>
                             <input id="jh-search" className="input-field" value={draft.search}
                                    placeholder="Job no, requestor, project or debit code…"
                                    onChange={(e) => setDraft({ ...draft, search: e.target.value })}
                                    onKeyDown={(e) => e.key === 'Enter' && search()} />
                         </div>
-                        <div style={{ flex: '1 1 170px' }}>
+                        <div className="input-group">
                             <label className="input-label" htmlFor="jh-status">Status</label>
-                            <select id="jh-status" className="input-field" value={draft.status}
+                            <Select id="jh-status" className="input-field" value={draft.status}
                                     onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
                                 <option value="all">All statuses</option>
                                 {statuses.map((s) => (
@@ -201,24 +224,25 @@ const PrintJobHistoryPage = () => {
                                         {badge(s.status).label} ({s.c})
                                     </option>
                                 ))}
-                            </select>
+                            </Select>
                         </div>
-                        <div style={{ flex: '1 1 150px' }}>
+                        <div className="input-group">
                             <label className="input-label">Submitted from</label>
                             <DatePicker value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
                         </div>
-                        <div style={{ flex: '1 1 150px' }}>
+                        <div className="input-group">
                             <label className="input-label">Submitted to</label>
                             <DatePicker value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
                         </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                            <button className="btn btn-primary" onClick={search} disabled={loading}>
-                                {loading ? 'Searching…' : 'Search'}
-                            </button>
-                            {activeFilters > 0 && (
-                                <button className="btn btn-outline" onClick={reset}>Reset</button>
-                            )}
-                        </div>
+                    </div>
+                    <div className="pt-chips" style={{ marginTop: '0.75rem' }}>
+                        {[[0, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([d, label]) => (
+                            <button key={d} type="button" className={`pt-chip${activeRange(d) ? ' is-active' : ''}`} onClick={() => quickRange(d)}>{label}</button>
+                        ))}
+                        {(activeFilters > 0 || JSON.stringify(draft) !== JSON.stringify(EMPTY)) && (
+                            <button type="button" className="btn btn-sm btn-outline" style={{ marginLeft: 'auto' }} onClick={reset}>Clear filters</button>
+                        )}
+                        {loading && <span className="pt-count">Updating…</span>}
                     </div>
                 </div>
 
@@ -260,8 +284,10 @@ const PrintJobHistoryPage = () => {
                                 {loading && rows.length === 0 ? (
                                     <tr><td colSpan="8" className="text-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>Loading…</td></tr>
                                 ) : rows.length === 0 ? (
-                                    <tr><td colSpan="8" className="text-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
-                                        {activeFilters > 0 ? 'No jobs match these filters.' : 'No jobs yet.'}
+                                    <tr><td colSpan="8">
+                                        {activeFilters > 0
+                                            ? <EmptyState icon="search" title="No jobs match these filters" hint="Widen the dates or clear the filters." action={{ label: 'Clear filters', onClick: reset }} />
+                                            : <EmptyState icon="doc" title="No jobs yet" hint="Jobs appear here once requests reach your site." />}
                                     </td></tr>
                                 ) : rows.map((job) => (
                                     <React.Fragment key={job.id}>

@@ -39,6 +39,23 @@ import AdminFeedbackPage from './pages/AdminFeedbackPage';
 import SOPPage from './pages/SOPPage';
 import ApprovalLinkPage from './pages/ApprovalLinkPage';
 import PrintingCostPage from './pages/PrintingCostPage';
+import LogisticsDashboardPage from './pages/LogisticsDashboardPage';
+import LogisticsItemsPage from './pages/LogisticsItemsPage';
+import LogisticsStockInPage from './pages/LogisticsStockInPage';
+import LogisticsDispatchPage from './pages/LogisticsDispatchPage';
+import LogisticsDispatchHistoryPage from './pages/LogisticsDispatchHistoryPage';
+import LogisticsReportsPage from './pages/LogisticsReportsPage';
+import LogisticsSiteStockPage from './pages/LogisticsSiteStockPage';
+import LogisticsHomePage from './pages/LogisticsHomePage';
+import LogisticsTransferPage from './pages/LogisticsTransferPage';
+import LogisticsRequestsPage from './pages/LogisticsRequestsPage';
+import LogisticsGrnPage from './pages/LogisticsGrnPage';
+import LogisticsReceiptsPage from './pages/LogisticsReceiptsPage';
+import LogisticsDiscrepanciesPage from './pages/LogisticsDiscrepanciesPage';
+import LogisticsLedgerPage from './pages/LogisticsLedgerPage';
+import LogisticsNotificationsPage from './pages/LogisticsNotificationsPage';
+import LogisticsLocationsPage from './pages/LogisticsLocationsPage';
+import LogisticsAckPage from './pages/LogisticsAckPage';
 
 import AppShell from './components/AppShell';
 
@@ -49,8 +66,12 @@ const ENABLE_FEEDBACK_MODULE = import.meta.env.VITE_ENABLE_FEEDBACK === 'true';
 // so the JCC side can go live on its own. Off by default: a server that forgets the
 // variable hides the module rather than exposing one that is not in service yet.
 const PRINTING_ENABLED = import.meta.env.VITE_ENABLE_PRINTING === 'true';
+// Logistics follows the same rule: the routes do not exist unless the build enables it.
+const LOGISTICS_ENABLED = import.meta.env.VITE_ENABLE_LOGISTICS === 'true';
+const LG_SITE = ['is_logistics_manager', 'is_logistics_receiver'];
+const LG_ALL_ROLES = ['approver', 'auditor', 'requester'];
 
-const ProtectedRoute = ({ children, allowedRoles, requireFlag, requireAnyFlag, allowAdmin = false, allowRoles }) => {
+const ProtectedRoute = ({ children, allowedRoles, requireFlag, requireAnyFlag, allowAdmin = false, allowRoles, orLogisticsRoles }) => {
     const { user, loading } = useAuth();
     const location = useLocation();
 
@@ -97,9 +118,13 @@ const ProtectedRoute = ({ children, allowedRoles, requireFlag, requireAnyFlag, a
     const anyFlagOk = !requireAnyFlag || requireAnyFlag.some((f) => Number(user?.[f]) === 1);
     const roleOk = Array.isArray(allowRoles)
         && allowRoles.map((r) => String(r).toLowerCase()).includes(String(user.role || '').toLowerCase());
+    // Logistics has extra roles (approver, auditor, requester) that are not numeric flags.
+    const logisticsRoleOk = Array.isArray(orLogisticsRoles)
+        && String(user?.logistics_roles || '').split(',').some((r) => orLogisticsRoles.includes(r.trim().toLowerCase()));
     const flagOk = ((!requireFlag || Number(user?.[requireFlag]) === 1) && anyFlagOk)
         || (allowAdmin && user.role === 'admin')
-        || roleOk;
+        || roleOk
+        || logisticsRoleOk;
     if (!flagOk) {
         return <Navigate to="/hub" replace />;
     }
@@ -203,6 +228,8 @@ const AppContent = () => {
                             token in the URL is the credential, and the approver is usually
                             coming straight from their mail client with no portal session. */}
                         <Route path="/approve/:token" element={<ApprovalLinkPage />} />
+                        {/* External recipients confirm a delivery here without an account. */}
+                        {LOGISTICS_ENABLED && <Route path="/ack/:token" element={<LogisticsAckPage />} />}
 
                         <Route
                             path="/complete-profile"
@@ -377,6 +404,100 @@ const AppContent = () => {
                             }
                         />
                           </>
+                        )}
+
+                        {/* Logistics. Each screen lists who may open it; the server enforces the same rules.
+                            manager (or admin) · receiver (a site storekeeper) · approver · auditor · requester. */}
+                        {LOGISTICS_ENABLED && (
+                            <>
+                                <Route path="/logistics" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} orLogisticsRoles={LG_ALL_ROLES} allowAdmin>
+                                        <LogisticsHomePage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/stock" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" orLogisticsRoles={['auditor']} allowAdmin>
+                                        <LogisticsDashboardPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/items" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" allowAdmin>
+                                        <LogisticsItemsPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/stock-in" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" allowAdmin>
+                                        <LogisticsStockInPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/grn" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" orLogisticsRoles={['auditor']} allowAdmin>
+                                        <LogisticsGrnPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/ledger" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" orLogisticsRoles={['auditor']} allowAdmin>
+                                        <LogisticsLedgerPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/locations" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" orLogisticsRoles={['auditor']} allowAdmin>
+                                        <LogisticsLocationsPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/dispatch/new" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" allowAdmin>
+                                        <LogisticsDispatchPage mode="dispatch" />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/reports" element={
+                                    <ProtectedRoute requireFlag="is_logistics_manager" orLogisticsRoles={['auditor']} allowAdmin>
+                                        <LogisticsReportsPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/requests" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} orLogisticsRoles={LG_ALL_ROLES} allowAdmin>
+                                        <LogisticsRequestsPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/receipts" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} allowAdmin>
+                                        <LogisticsReceiptsPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/discrepancies" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} orLogisticsRoles={['auditor']} allowAdmin>
+                                        <LogisticsDiscrepanciesPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/notifications" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} orLogisticsRoles={LG_ALL_ROLES} allowAdmin>
+                                        <LogisticsNotificationsPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/transfers/:id" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} orLogisticsRoles={LG_ALL_ROLES} allowAdmin>
+                                        <LogisticsTransferPage />
+                                    </ProtectedRoute>
+                                } />
+                                {/* Shared with site receivers, who are scoped to their own
+                                    location by the server. */}
+                                <Route path="/logistics/dispatches" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} orLogisticsRoles={['auditor', 'approver']} allowAdmin>
+                                        <LogisticsDispatchHistoryPage />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/return/new" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} allowAdmin>
+                                        <LogisticsDispatchPage mode="return" />
+                                    </ProtectedRoute>
+                                } />
+                                <Route path="/logistics/my-stock" element={
+                                    <ProtectedRoute requireAnyFlag={LG_SITE} allowAdmin>
+                                        <LogisticsSiteStockPage />
+                                    </ProtectedRoute>
+                                } />
+                            </>
                         )}
 
                         {/* Buyer portal. Their own POs and the claims booked against

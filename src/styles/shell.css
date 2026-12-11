@@ -1,0 +1,1348 @@
+/* ============================================================================
+   App shell — top navbar + glass sidebar
+   ----------------------------------------------------------------------------
+   Everything the shell chrome needs: the frosted bar, "sharp glass" controls, the physical
+   theme switch, the bell, the Ctrl+K search dialog, the dark-glass sidebar with its slide
+   pill, and the sign-out button.
+
+   Loaded after depth.css. Colours, blurs, shadows and easings are tokens declared for BOTH
+   themes in the two blocks directly below; dark mode is a re-declaration of the same names,
+   plus the orange accents the design calls for.
+
+   Rules carried over from the design brief:
+   - Motion lives under prefers-reduced-motion: no-preference; the reduced version is calm.
+   - Pointer effects also need a fine pointer.
+   - Anything that carries text moves in WHOLE pixels only (no scale/perspective/rotate on
+     buttons, tabs or sidebar items): rasterised transforms blur text. 3D is reserved for
+     icon-only pieces — the theme switch thumb and the sign-out door.
+   ============================================================================ */
+
+/* ---------- 1. Tokens ---------- */
+:root {
+    /* Top bar */
+    --sh-bar-fill: rgba(255, 255, 255, 0.5);
+    --sh-bar-line: rgba(255, 255, 255, 0.72);
+    --sh-bar-shadow: 0 8px 24px -16px rgba(23, 60, 120, 0.3);
+
+    /* "Sharp glass" controls */
+    --sh-glass-top: rgba(255, 255, 255, 0.96);
+    --sh-glass-mid: rgba(241, 246, 252, 0.78);
+    --sh-glass-bot: rgba(222, 231, 243, 0.9);
+    --sh-glass-line: rgba(255, 255, 255, 0.9);
+    --sh-bevel: #ffffff;
+    --sh-shade: rgba(19, 28, 43, 0.13);
+    --sh-hair: rgba(19, 28, 43, 0.09);
+    --sh-crisp: rgba(255, 255, 255, 0.85);
+    --sh-contact: rgba(19, 28, 43, 0.2);
+    --sh-float: rgba(19, 28, 43, 0.45);
+    --sh-streak: rgba(255, 255, 255, 0.7);
+    --sh-hover-line: #ffffff;
+    --sh-hover-hair: rgba(23, 76, 134, 0.38);
+    --sh-hover-glow: rgba(23, 76, 134, 0.5);
+    --sh-text: #0f172a;
+    --sh-text-hover: #0f172a;
+    --sh-focus: #174c86;
+    --sh-key-top: #ffffff;
+    --sh-key-bot: #e9eff7;
+    --sh-key-edge: rgba(19, 28, 43, 0.22);
+    --sh-key-text: #334155;
+
+    /* Floating panels (bell dropdown, search dialog) */
+    --sh-pop-fill: rgba(255, 255, 255, 0.82);
+    --sh-pop-fill-strong: rgba(255, 255, 255, 0.9);
+    --sh-pop-line: rgba(255, 255, 255, 0.85);
+    --sh-pop-shadow: 0 28px 60px -20px rgba(23, 60, 120, 0.45), 0 8px 18px -8px rgba(19, 28, 43, 0.25);
+    --sh-pop-divider: rgba(19, 28, 43, 0.08);
+    --sh-scrim: rgba(10, 20, 40, 0.34);
+    --sh-row-hover: rgba(23, 76, 134, 0.08);
+    --sh-row-unread: rgba(37, 99, 235, 0.07);
+    --sh-badge: #d42323;
+
+    /* Theme switch */
+    --ts-ring: rgba(70, 130, 255, 0.75);
+
+    /* Sidebar: navy glass in the light theme too */
+    --sb-top: rgba(18, 52, 92, 0.86);
+    --sb-bot: rgba(9, 28, 52, 0.92);
+    --sb-line: rgba(255, 255, 255, 0.14);
+    --sb-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.05), 14px 0 40px -22px rgba(9, 28, 52, 0.6);
+    --sb-text: rgba(255, 255, 255, 0.88);
+    --sb-muted: rgba(255, 255, 255, 0.7);
+    --sb-icon: rgba(255, 255, 255, 0.78);
+    --sb-focus: #f2b632;
+    --sb-card-fill: rgba(255, 255, 255, 0.08);
+    --sb-card-line: rgba(255, 255, 255, 0.14);
+
+    /* Slide pill. No overshoot: a spring that swung 9% past its target (25px — over half a row)
+       and came back read as rough, not alive. This is the iOS-style curve: quick off the mark,
+       a long soft landing. The duration itself is set per move by the engine (slidePill.js). */
+    --pill-ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+    /* Slide pill */
+    --pill-fill-top: rgba(255, 255, 255, 0.26);
+    --pill-fill-mid: rgba(255, 255, 255, 0.13);
+    --pill-fill-bot: rgba(255, 255, 255, 0.07);
+    --pill-bevel: rgba(255, 255, 255, 0.7);
+    --pill-shade: rgba(0, 0, 0, 0.3);
+    --pill-hair: rgba(255, 255, 255, 0.22);
+    --pill-depth: rgba(0, 0, 0, 0.65);
+    --pill-edge: #f2b632;
+    --pill-edge-glow: 0 0 12px 1px rgba(242, 182, 50, 0.7);
+    --pill-extra-glow: 0 0 0 rgba(0, 0, 0, 0);
+    --pill-hover-fill: rgba(255, 255, 255, 0.07);
+    --pill-hover-ring: rgba(255, 255, 255, 0.12);
+    --pill-tab-top: #2f6db6;
+    --pill-tab-bot: #174c86;
+
+    /* Sign out */
+    --so-top: rgba(255, 255, 255, 0.17);
+    --so-mid: rgba(255, 255, 255, 0.05);
+    --so-bot: rgba(255, 255, 255, 0.1);
+    --so-line: rgba(255, 255, 255, 0.26);
+    --so-warm-top: rgba(255, 112, 112, 0.55);
+    --so-warm-bot: rgba(192, 50, 50, 0.46);
+    --so-warm-line: rgba(255, 160, 160, 0.65);
+    --so-warm-glow: rgba(255, 90, 90, 0.35);
+    /* Working = solid red; done = green. Lightest stops are held to 4.5:1 against their text
+       (white on the reds, dark on the greens) — the brighter reds in the brief were 3.1-3.6:1. */
+    --so-red-top: #d1443e;
+    --so-red-mid: #bd3333;
+    --so-red-bot: #a62626;
+    --so-ok-top: #3fd08c;
+    --so-ok-mid: #2cb877;
+    --so-ok-bot: #1f9d63;
+    --so-ok-text: #04281a;
+    /* The hub's Logout: the same, as a crimson raised key. */
+    --so-crimson-top: #d1443e;
+    --so-crimson-mid: #be3131;
+    --so-crimson-bot: #a62626;
+}
+
+:root[data-theme='dark'] {
+    --sh-bar-fill: rgba(8, 8, 9, 0.62);
+    --sh-bar-line: rgba(255, 255, 255, 0.1);
+    --sh-bar-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.75);
+
+    --sh-glass-top: rgba(255, 255, 255, 0.15);
+    --sh-glass-mid: rgba(255, 255, 255, 0.04);
+    --sh-glass-bot: rgba(0, 0, 0, 0.4);
+    --sh-glass-line: rgba(255, 255, 255, 0.2);
+    --sh-bevel: rgba(255, 255, 255, 0.24);
+    --sh-shade: rgba(0, 0, 0, 0.6);
+    --sh-hair: rgba(255, 255, 255, 0.08);
+    --sh-crisp: rgba(255, 255, 255, 0.08);
+    --sh-contact: rgba(0, 0, 0, 0.5);
+    --sh-float: rgba(0, 0, 0, 0.6);
+    --sh-streak: rgba(255, 255, 255, 0.2);
+    --sh-hover-line: rgba(255, 140, 50, 0.55);
+    --sh-hover-hair: rgba(255, 140, 50, 0.4);
+    --sh-hover-glow: rgba(255, 106, 0, 0.5);
+    --sh-text: #f1f5f9;
+    --sh-text-hover: #ffc9a0;
+    --sh-focus: #ff9a4d;
+    --sh-key-top: rgba(255, 255, 255, 0.18);
+    --sh-key-bot: rgba(255, 255, 255, 0.06);
+    --sh-key-edge: rgba(0, 0, 0, 0.6);
+    --sh-key-text: #e2e8f0;
+
+    --sh-pop-fill: rgba(14, 14, 16, 0.84);
+    --sh-pop-fill-strong: rgba(14, 14, 16, 0.92);
+    --sh-pop-line: rgba(255, 255, 255, 0.14);
+    --sh-pop-shadow: 0 30px 64px -20px rgba(0, 0, 0, 0.85), 0 8px 18px -8px rgba(0, 0, 0, 0.6);
+    --sh-pop-divider: rgba(255, 255, 255, 0.09);
+    --sh-scrim: rgba(0, 0, 0, 0.55);
+    --sh-row-hover: rgba(255, 140, 50, 0.1);
+    --sh-row-unread: rgba(255, 140, 50, 0.08);
+
+    --ts-ring: rgba(255, 122, 26, 0.85);
+
+    --sb-top: rgba(14, 14, 16, 0.88);
+    --sb-bot: rgba(5, 5, 6, 0.95);
+    --sb-line: rgba(255, 255, 255, 0.1);
+    --sb-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04), 14px 0 40px -22px rgba(0, 0, 0, 0.85);
+    --sb-focus: #ffb173;
+    --sb-card-fill: rgba(255, 255, 255, 0.06);
+    --sb-card-line: rgba(255, 255, 255, 0.12);
+
+    --pill-bevel: rgba(255, 190, 140, 0.6);
+    --pill-hair: rgba(255, 140, 60, 0.45);
+    --pill-edge: #ff7a1a;
+    --pill-edge-glow: 0 0 12px 1px rgba(255, 122, 26, 0.7);
+    --pill-extra-glow: 0 0 18px rgba(255, 122, 26, 0.18);
+    --pill-tab-top: #ff8a2e;
+    --pill-tab-bot: #e25b00;
+
+    --so-top: rgba(255, 255, 255, 0.14);
+    --so-mid: rgba(255, 255, 255, 0.04);
+    --so-bot: rgba(255, 255, 255, 0.08);
+    --so-line: rgba(255, 255, 255, 0.22);
+}
+
+/* ---------- 2. Layout: sidebar width is the single source of truth ---------- */
+.app-global-layout { --sb-w: 260px; }
+/* Only the shell has a sidebar. Login, Hub and Complete-profile render the same
+   .app-global-content wrapper WITHOUT one, so the margin must hang off .dx-shell or it
+   would push those screens 260px to the right. */
+@media (min-width: 768px) {
+    .dx-shell > .app-global-content { margin-left: var(--sb-w); }
+}
+
+/* ---------- 3. Top navbar ---------- */
+.app-navbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 64px;
+    padding: 0 20px;
+    background: var(--sh-bar-fill);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    border-bottom: 1px solid var(--sh-bar-line);
+    box-shadow: var(--sh-bar-shadow);
+}
+.navbar-left,
+.navbar-right { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.navbar-right { position: relative; flex: none; }
+.navbar-title {
+    margin: 0;
+    font-family: 'IBM Plex Sans Condensed', 'Inter', 'Segoe UI', sans-serif;
+    font-weight: 600;
+    font-size: 1.15rem;
+    letter-spacing: -0.01em;
+    color: var(--text-strong);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------- 4. Sharp-glass buttons ---------- */
+.nav-glass-btn {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    min-width: 38px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid var(--sh-glass-line);
+    /* No backdrop-filter: inside the bar's own backdrop-filter this one could only blur the
+       bar, and it cost a repaint layer per button. The gradient is what makes it glass. */
+    background: linear-gradient(180deg, var(--sh-glass-top) 0%, var(--sh-glass-mid) 55%, var(--sh-glass-bot) 100%);
+    color: var(--sh-text);
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 0.85rem;
+    line-height: 1;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow:
+        inset 0 2px 0 var(--sh-bevel),
+        inset 0 -3px 4px var(--sh-shade),
+        inset 0 0 0 1px var(--sh-hair),
+        0 1px 0 var(--sh-crisp),
+        0 2px 3px var(--sh-contact),
+        0 9px 16px -8px var(--sh-float);
+}
+/* The sharp reflection streak. A plain pill radius on purpose: mixed radii get scaled down
+   together and the shape goes square. */
+.nav-glass-btn::before {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 2px;
+    height: 38%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, var(--sh-streak), transparent);
+    pointer-events: none;
+    z-index: 0;
+}
+.nav-glass-btn > *:not(.nav-badge) { position: relative; z-index: 1; }
+.nav-glass-btn:hover {
+    border-color: var(--sh-hover-line);
+    color: var(--sh-text-hover);
+    box-shadow:
+        inset 0 2px 0 var(--sh-bevel),
+        inset 0 -3px 4px var(--sh-shade),
+        inset 0 0 0 1px var(--sh-hover-hair),
+        0 1px 0 var(--sh-crisp),
+        0 2px 3px var(--sh-contact),
+        0 13px 20px -9px var(--sh-hover-glow);
+}
+.nav-glass-btn:active {
+    box-shadow:
+        inset 0 3px 7px rgba(19, 28, 43, 0.32),
+        inset 0 -1px 1px rgba(255, 255, 255, 0.95),
+        0 1px 0 var(--sh-crisp);
+}
+:root[data-theme='dark'] .nav-glass-btn:active {
+    box-shadow:
+        inset 0 3px 7px rgba(0, 0, 0, 0.7),
+        inset 0 -1px 1px rgba(255, 255, 255, 0.12),
+        0 1px 0 var(--sh-crisp);
+}
+.nav-glass-btn:active::before { opacity: 0.45; }
+.nav-glass-btn:focus-visible { outline: 2px solid var(--sh-focus); outline-offset: 2px; }
+/* index.css restyles any link to /feedback in dark mode with !important; keep the glass. */
+:root[data-theme='dark'] a.nav-glass-btn[href] {
+    color: var(--sh-text) !important;
+    border-color: var(--sh-glass-line) !important;
+}
+:root[data-theme='dark'] a.nav-glass-btn[href]:hover {
+    color: var(--sh-text-hover) !important;
+    border-color: var(--sh-hover-line) !important;
+    background-color: transparent !important;
+}
+
+/* Search trigger + its key cap */
+.search-trigger { padding: 0 8px 0 12px; min-width: 150px; justify-content: space-between; }
+.search-trigger-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.search-keycap {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 6px;
+    background: linear-gradient(180deg, var(--sh-key-top), var(--sh-key-bot));
+    border: 1px solid var(--sh-hair);
+    border-bottom: 2px solid var(--sh-key-edge);
+    box-shadow: 0 1px 2px var(--sh-contact);
+    color: var(--sh-key-text);
+    font: 600 0.68rem/1 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+    letter-spacing: 0.02em;
+}
+@media (max-width: 767px) {
+    .search-trigger { min-width: 38px; padding: 0 10px; }
+    .search-trigger-text, .search-keycap { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .nav-glass-btn {
+        transition:
+            box-shadow 220ms ease-out,
+            border-color 160ms ease-out,
+            color 160ms ease-out,
+            transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1);
+    }
+    /* Text lives in this button, so the lift is a whole pixel on a curve that lands exactly
+       on it (no overshoot), and scale appears only for the instant of a press. */
+    .search-trigger:hover { transform: translateY(-1px); }
+    .search-trigger:active { transform: translateY(0) scale(0.97); transition-duration: 90ms; }
+}
+
+/* ---------- 5. Eclipse theme switch (components/ThemeToggle.jsx) ----------
+   A tiny sky in a pill. Light: a glowing sun, a bright sky, two clouds. Dark: a silver moon, a
+   navy sky, stars. Geometry: 78 x 38, discs 26px, sun centred at x=19, moon (dark) at x=59,
+   and in light the moon is parked off the left edge. Changing theme moves the moon across the
+   sun's position (the eclipse); see the keyframes below. The track clips; the button does not,
+   so the glow and the pulse ring can spill out. */
+.theme-switch {
+    --ec-ease: cubic-bezier(0.45, 0.05, 0.2, 1);
+    --ec-glow: 0 0 0 1px rgba(255, 255, 255, 0.9), 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 3px rgba(19, 28, 43, 0.2), 0 9px 16px -8px rgba(19, 28, 43, 0.45);
+    position: relative;
+    isolation: isolate;
+    flex: none;
+    width: 78px;
+    height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: var(--ec-glow);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.theme-switch.is-dark {
+    --ec-glow: 0 0 0 1px rgba(150, 168, 255, 0.28), 0 0 18px 1px rgba(120, 140, 255, 0.28), 0 6px 14px -8px rgba(0, 0, 0, 0.8);
+}
+.theme-switch::after {                       /* pulse ring, played once per change */
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: 999px;
+    border: 2px solid var(--ts-ring, rgba(255, 190, 60, 0.85));
+    opacity: 0;
+    pointer-events: none;
+}
+.theme-switch:focus-visible { outline: 2px solid var(--sh-focus, #3b82f6); outline-offset: 3px; }
+
+.ec-track {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(180deg, #ffffff 0%, #f0f5fb 55%, #dde6f2 100%);
+}
+.ec-track span { position: absolute; display: block; }
+
+/* Everything that belongs to one theme's look lives INSIDE that theme's layer (.ec-day / .ec-night)
+   with literal colours, not page tokens: the page palette flips in a single frame at the start of
+   a change, and the pill must keep its look until the eclipse itself replaces it. */
+
+/* Sky layers */
+.ec-day {
+    inset: 0;
+    isolation: isolate;                       /* its reflection streak must stay under the night layer */
+    border-radius: 999px;
+    box-shadow: inset 0 2px 0 #ffffff, inset 0 -3px 4px rgba(19, 28, 43, 0.13), inset 0 0 0 1px rgba(19, 28, 43, 0.09);
+    background:
+        radial-gradient(circle at 25% 50%, rgba(255, 224, 140, 0.5), rgba(255, 224, 140, 0) 56%),
+        linear-gradient(90deg, rgba(120, 185, 245, 0) 30%, rgba(120, 185, 245, 0.3) 100%);
+}
+.ec-night {
+    inset: 0;
+    border-radius: 999px;
+    box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(150, 168, 255, 0.22);
+    background:
+        radial-gradient(circle at 76% 50%, rgba(176, 196, 255, 0.3), rgba(176, 196, 255, 0) 46%),
+        linear-gradient(180deg, #050919 0%, #0d1738 58%, #1a2a5e 100%);
+    clip-path: circle(0% at 25% 50%);        /* the night spreads out from where the sun was */
+}
+.theme-switch.is-dark .ec-night { clip-path: circle(125% at 25% 50%); }
+
+/* Clouds */
+.ec-cloud { height: 7px; border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgba(60, 110, 170, 0.28); }
+.ec-cloud::before { content: ''; position: absolute; left: 22%; top: -4px; width: 11px; height: 9px; border-radius: 50%; background: inherit; }
+.ec-cloud-a { right: 9px; bottom: 7px; width: 22px; }
+.ec-cloud-b { right: 26px; bottom: 3px; width: 15px; height: 6px; opacity: 0.8; }
+.ec-cloud-b::before { width: 8px; height: 7px; top: -3px; }
+.theme-switch.is-dark .ec-cloud { opacity: 0; translate: 0 10px; }
+
+/* Stars: hidden in light, twinkling in dark */
+.ec-star { width: 2px; height: 2px; border-radius: 50%; background: #fff; box-shadow: 0 0 4px 1px rgba(210, 225, 255, 0.85); opacity: 0; scale: 0.2; }
+.ec-star-1 { left: 9px; top: 8px; }
+.ec-star-2 { left: 21px; top: 24px; width: 3px; height: 3px; }
+.ec-star-3 { left: 30px; top: 11px; }
+.ec-star-4 { left: 40px; top: 28px; }
+.ec-star-5 { left: 46px; top: 7px; width: 3px; height: 3px; }
+.ec-star-6 { left: 15px; top: 17px; width: 1.5px; height: 1.5px; }
+.ec-star-7 { left: 68px; top: 10px; }
+.ec-star-8 { left: 70px; top: 27px; width: 1.5px; height: 1.5px; }
+.theme-switch.is-dark .ec-star { opacity: 0.95; scale: 1; }
+
+/* Sun: a glowing disc with a soft ring of rays behind it */
+.ec-sun {
+    left: 6px;
+    top: 6px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 36% 32%, #fffbd6 0%, #ffe172 34%, #ffb31f 74%, #ff8f0f 100%);
+    box-shadow: 0 0 0 3px rgba(255, 214, 90, 0.2), 0 0 10px 2px rgba(255, 190, 50, 0.5);
+}
+.ec-sun::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    background: repeating-conic-gradient(from 0deg, rgba(255, 214, 100, 0.4) 0 7deg, transparent 7deg 30deg);
+    -webkit-mask: radial-gradient(circle, transparent 56%, #000 60%, transparent 76%);
+    mask: radial-gradient(circle, transparent 56%, #000 60%, transparent 76%);
+}
+.theme-switch.is-dark .ec-sun { opacity: 0; scale: 0.6; translate: 0 5px; }
+
+/* Corona: the glow round the sun that flares while the moon covers it (only visible mid-change) */
+.ec-corona {
+    left: -1px;
+    top: -1px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 244, 200, 0) 38%, rgba(255, 226, 150, 0.95) 48%, rgba(255, 170, 60, 0.45) 62%, rgba(255, 170, 60, 0) 76%);
+    opacity: 0;
+}
+
+/* Moon */
+.ec-moon {
+    left: 46px;
+    top: 6px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    translate: -72px 0;                       /* parked off the left edge in light */
+    background:
+        radial-gradient(circle at 66% 30%, rgba(120, 136, 170, 0.4) 0 2.6px, transparent 3.2px),
+        radial-gradient(circle at 32% 62%, rgba(120, 136, 170, 0.34) 0 3.6px, transparent 4.2px),
+        radial-gradient(circle at 70% 70%, rgba(120, 136, 170, 0.3) 0 2px, transparent 2.6px),
+        radial-gradient(circle at 36% 30%, #ffffff 0%, #e7ecf7 46%, #b3bdd2 100%);
+    box-shadow: inset -3px -3px 6px rgba(70, 86, 125, 0.4), 0 0 12px 2px rgba(196, 210, 255, 0.5), 0 0 24px 6px rgba(150, 170, 255, 0.22);
+}
+.theme-switch.is-dark .ec-moon { translate: 0 0; }
+
+.ec-day::before,                              /* top reflection streak, one per layer */
+.ec-night::before {
+    content: '';
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: 2px;
+    height: 38%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), transparent);
+    z-index: 1;
+}
+.ec-night::before { background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent); }
+
+@media (prefers-reduced-motion: no-preference) {
+    /* The palette swap runs in a transition-free frame (utils/themeReveal.js), so the theme
+       change itself is played as keyframes on .is-flip-dark / .is-flip-light, starting from the
+       OLD state and ending on the new one. Only hover / press / twinkle are plain transitions. */
+    .theme-switch { transition: scale 140ms ease-out, filter 200ms ease-out; }
+    .theme-switch:hover { filter: brightness(1.06) saturate(1.08); }
+    .theme-switch:active { scale: 0.95; }
+    .ec-moon { transition: translate 300ms var(--dx-ease-out, ease-out); }
+    /* In light the moon leans in a little on hover, the first hint of the eclipse. */
+    .theme-switch:not(.is-dark):not(.is-flip-light):hover .ec-moon { translate: -64px 0; }
+    .theme-switch:not(.is-dark) .ec-sun::before { animation: ec-rays 26s linear infinite; }
+    @keyframes ec-rays { to { transform: rotate(360deg); } }
+    .theme-switch.is-dark:not(.is-flip-dark) .ec-star { animation: ec-twinkle 3.4s ease-in-out calc(var(--sd, 0ms) * -6) infinite; }
+    @keyframes ec-twinkle { 0%, 100% { opacity: 0.95; } 50% { opacity: 0.3; } }
+    .ec-star-1 { --sd: 0ms; } .ec-star-2 { --sd: 60ms; } .ec-star-3 { --sd: 120ms; } .ec-star-4 { --sd: 180ms; }
+    .ec-star-5 { --sd: 240ms; } .ec-star-6 { --sd: 300ms; } .ec-star-7 { --sd: 360ms; } .ec-star-8 { --sd: 420ms; }
+
+    /* ----- The eclipse. Everything is timed against ONE moon move (1000ms, a single easing curve
+       with no stops) so the motion never stutters: with that curve the moon reaches the sun
+       at ~38% of the time and has passed it by ~45%. Every other effect is keyed to those
+       moments. Durations stay inside FLIP_MS in ThemeToggle.jsx. ----- */
+    .theme-switch.is-flip-dark .ec-moon { animation: ec-moon-in 1000ms var(--ec-ease) both, ec-moon-shade 1000ms linear both; }
+    .theme-switch.is-flip-light .ec-moon { animation: ec-moon-out 1000ms var(--ec-ease) both, ec-moon-shade 1000ms linear both; }
+    .theme-switch.is-flip-dark .ec-sun { animation: ec-sun-set 1000ms both; }
+    .theme-switch.is-flip-light .ec-sun { animation: ec-sun-rise 1000ms both; }
+    .theme-switch.is-flip-dark .ec-corona,
+    .theme-switch.is-flip-light .ec-corona { animation: ec-corona 1000ms both; }
+    .theme-switch.is-flip-dark .ec-night { animation: ec-night-in 700ms cubic-bezier(0.45, 0, 0.3, 1) 280ms both; }
+    .theme-switch.is-flip-light .ec-night { animation: ec-night-out 600ms cubic-bezier(0.45, 0, 0.3, 1) 340ms both; }
+    .theme-switch.is-flip-dark .ec-cloud { animation: ec-cloud-away 600ms var(--dx-ease-out, ease-in) 120ms both; }
+    .theme-switch.is-flip-light .ec-cloud { animation: ec-cloud-back 700ms var(--dx-ease-soft, ease-out) 520ms both; }
+    .theme-switch.is-flip-dark .ec-star { animation: ec-star-in 560ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) calc(500ms + var(--sd, 0ms)) both; }
+    .theme-switch.is-flip-light .ec-star { animation: ec-star-out 260ms ease-in both; }
+    .theme-switch.is-flip-dark { animation: ec-glow-dark 900ms ease-out both; }
+    .theme-switch.is-flip-light { animation: ec-glow-light 900ms ease-out both; }
+    .theme-switch.is-flip-dark::after,
+    .theme-switch.is-flip-light::after { animation: ec-ring 800ms ease-out; }
+
+    @keyframes ec-moon-in { from { translate: -72px 0; } to { translate: 0 0; } }      /* arrives from the left, passes the sun */
+    @keyframes ec-moon-out { from { translate: 0 0; } to { translate: -72px 0; } }     /* goes back over the sun and out */
+    @keyframes ec-moon-shade {                                                           /* a dark silhouette while it covers the sun */
+        0%, 26% { filter: brightness(1); }
+        36%, 47% { filter: brightness(0.3); }
+        64%, 100% { filter: brightness(1); }
+    }
+    @keyframes ec-sun-set {
+        0%, 32% { opacity: 1; scale: 1; translate: 0 0; animation-timing-function: ease-in-out; }
+        42%, 100% { opacity: 0; scale: 0.6; translate: 0 5px; }       /* gone while the moon still covers it */
+    }
+    @keyframes ec-sun-rise {
+        0%, 36% { opacity: 0; scale: 0.6; translate: 0 5px; animation-timing-function: var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)); }
+        100% { opacity: 1; scale: 1; translate: 0 0; }
+    }
+    @keyframes ec-corona {
+        0%, 20% { opacity: 0; scale: 0.8; }
+        34% { opacity: 1; scale: 1.06; }
+        43% { opacity: 0.9; scale: 1.1; }
+        54%, 100% { opacity: 0; scale: 1.2; }
+    }
+    @keyframes ec-night-in { from { clip-path: circle(0% at 25% 50%); } to { clip-path: circle(125% at 25% 50%); } }
+    @keyframes ec-night-out { from { clip-path: circle(125% at 25% 50%); } to { clip-path: circle(0% at 25% 50%); } }
+    @keyframes ec-cloud-away { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: 0 10px; } }
+    @keyframes ec-cloud-back { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
+    @keyframes ec-star-in { from { opacity: 0; scale: 0.2; } to { opacity: 0.95; scale: 1; } }
+    @keyframes ec-star-out { from { opacity: 0.95; scale: 1; } to { opacity: 0; scale: 0.2; } }
+    @keyframes ec-glow-dark {
+        from { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9), 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 3px rgba(19, 28, 43, 0.2), 0 9px 16px -8px rgba(19, 28, 43, 0.45); }
+        to { box-shadow: 0 0 0 1px rgba(150, 168, 255, 0.28), 0 0 18px 1px rgba(120, 140, 255, 0.28), 0 6px 14px -8px rgba(0, 0, 0, 0.8); }
+    }
+    @keyframes ec-glow-light {
+        from { box-shadow: 0 0 0 1px rgba(150, 168, 255, 0.28), 0 0 18px 1px rgba(120, 140, 255, 0.28), 0 6px 14px -8px rgba(0, 0, 0, 0.8); }
+        to { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9), 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 3px rgba(19, 28, 43, 0.2), 0 9px 16px -8px rgba(19, 28, 43, 0.45); }
+    }
+    @keyframes ec-ring {
+        from { transform: scale(1); opacity: 0.9; }
+        to { transform: scale(1.35, 1.7); opacity: 0; }
+    }
+}
+
+/* Palette swap happens inside one frame with every transition off, so nothing crossfades
+   half-way. The smoothness comes from the View Transition below. */
+.theme-swap,
+.theme-swap *,
+.theme-swap *::before,
+.theme-swap *::after { transition: none !important; }
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* While the palette is revealed the toggle is lifted out as its own layer (utils/themeReveal.js names it),
+   always live and never covered by the old page, so its animation plays from the first frame. */
+::view-transition-group(theme-toggle) { animation: none; }
+::view-transition-old(theme-toggle) { display: none; }
+::view-transition-new(theme-toggle) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 2; }
+
+.theme-ripple {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 160px;
+    height: 160px;
+    margin: -80px 0 0 -80px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 2147483000;
+    will-change: transform, opacity;
+}
+
+/* The floating copy on the sign-in screen sits in the login container's stacking context. */
+.login-theme-switch { position: absolute; top: 18px; right: 22px; z-index: 30; }
+
+/* ---------- 6. Notification bell ---------- */
+.nav-bell-wrap { position: relative; }
+.nav-bell { width: 38px; padding: 0; }
+.nav-bell-icon { transform-origin: 50% 0; }
+.nav-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    z-index: 3;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: var(--sh-badge);
+    color: #ffffff;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 0.68rem;
+    line-height: 1;
+    box-shadow: 0 0 0 2px var(--sh-bar-line), 0 3px 6px -1px rgba(180, 20, 20, 0.5);
+}
+/* Rings that ripple off the bell when an approval request arrives (siblings of the button, so
+   nothing clips them). Hidden unless motion is allowed. */
+.nav-bell-ripple { position: absolute; inset: 0; border-radius: 12px; border: 2px solid var(--sh-badge); opacity: 0; pointer-events: none; }
+.nav-badge-num { display: block; }
+
+/* The card that peeks out under the bell for a new approval request. */
+.nav-peek {
+    position: fixed; z-index: 1500;
+    display: flex; gap: 12px; overflow: hidden;
+    width: 340px; max-width: calc(100vw - 24px); padding: 14px 14px 16px;
+    border-radius: 16px;
+    background: var(--surface, #fff);
+    border: 1px solid var(--sh-pop-line);
+    box-shadow: var(--sh-pop-shadow), inset 0 1px 0 var(--sh-bevel);
+}
+/* On a phone it spans the screen, wherever the bell sits in the bar (right is set inline). */
+@media (max-width: 480px) { .nav-peek { left: 12px; right: 12px !important; width: auto; } }
+.nav-peek-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; color: var(--stat-amber); background: color-mix(in srgb, var(--stat-amber) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stat-amber) 30%, transparent); }
+.nav-peek-body { min-width: 0; flex: 1; }
+.nav-peek-kicker { margin: 0; font-size: 0.7rem; font-weight: 750; letter-spacing: 0.07em; text-transform: uppercase; color: var(--stat-amber); }
+.nav-peek-title { margin: 3px 0 0; font-size: 0.9rem; font-weight: 700; line-height: 1.35; color: var(--text-strong); }
+.nav-peek-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 3px 0 0; font-size: 0.8rem; line-height: 1.45; color: var(--text-muted, #64748b); }
+.nav-peek-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.nav-peek button { margin: 0; font-family: inherit; cursor: pointer; box-shadow: none; }
+.nav-peek-go, .nav-peek-all { padding: 6px 12px; border-radius: 9px; font-size: 0.8rem; font-weight: 700; line-height: 1.2; }
+.nav-peek-go { color: #fff; background: var(--primary, #2563eb); border: 1px solid transparent; }
+:root[data-theme='dark'] .nav-peek-go { color: #0b1220; }
+.nav-peek-all { color: var(--text-body, #334155); background: transparent; border: 1px solid var(--border, #cbd5e1); }
+.nav-peek-go:hover { filter: brightness(1.08); }
+.nav-peek-all:hover { border-color: var(--primary, #2563eb); }
+.nav-peek-x { flex: none; align-self: flex-start; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; color: var(--text-muted, #64748b); background: transparent; }
+.nav-peek-x:hover { background: color-mix(in srgb, var(--text-muted, #64748b) 14%, transparent); }
+.nav-peek button:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: 2px; }
+.nav-peek-timer { position: absolute; inset: auto 0 0 0; height: 3px; }
+.nav-peek-timer i { display: block; height: 100%; background: var(--stat-amber); transform-origin: left center; transform: scaleX(0); }
+
+@media (prefers-reduced-motion: no-preference) {
+    /* A damped swing from the top of the bell; an approval request swings wider and longer. */
+    .nav-bell.is-swing .nav-bell-icon { animation: bell-swing 900ms ease-in-out; }
+    .nav-bell.is-swing.is-urgent .nav-bell-icon { animation: bell-swing-urgent 1600ms ease-in-out; }
+    @keyframes bell-swing {
+        0%, 100% { transform: rotate(0); }
+        12% { transform: rotate(18deg); }
+        28% { transform: rotate(-15deg); }
+        44% { transform: rotate(11deg); }
+        60% { transform: rotate(-7deg); }
+        76% { transform: rotate(4deg); }
+        88% { transform: rotate(-2deg); }
+    }
+    @keyframes bell-swing-urgent {
+        0%, 100% { transform: rotate(0) scale(1); }
+        7% { transform: rotate(28deg) scale(1.18); }
+        17% { transform: rotate(-25deg) scale(1.18); }
+        27% { transform: rotate(21deg) scale(1.14); }
+        37% { transform: rotate(-17deg) scale(1.1); }
+        47% { transform: rotate(13deg) scale(1.07); }
+        57% { transform: rotate(-10deg) scale(1.04); }
+        69% { transform: rotate(7deg); }
+        81% { transform: rotate(-4deg); }
+        91% { transform: rotate(2deg); }
+    }
+    .nav-bell-ripple { animation: bell-ripple 900ms ease-out 2; }
+    .nav-bell-ripple:nth-child(2) { animation-delay: 260ms; }
+    @keyframes bell-ripple { 0% { opacity: 0.7; transform: scale(0.9); } 100% { opacity: 0; transform: scale(1.9); } }
+
+    /* The count pops: the badge springs up and the number drops into place. */
+    .nav-badge.is-bump { animation: badge-bump 620ms var(--dx-ease-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)); }
+    @keyframes badge-bump {
+        0% { transform: scale(0.4); }
+        45% { transform: scale(1.5); }
+        70% { transform: scale(0.92); }
+        100% { transform: scale(1); }
+    }
+    .nav-badge.is-bump .nav-badge-num { animation: badge-num 420ms var(--dx-ease-out, ease-out) 120ms backwards; }
+    @keyframes badge-num { from { opacity: 0; transform: translateY(-9px); } }
+
+    .nav-peek { animation: nav-peek-in 480ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) 240ms backwards; }
+    @keyframes nav-peek-in { from { opacity: 0; transform: translateY(-14px); } }
+    .nav-peek-timer i { transform: scaleX(1); animation: nav-peek-time linear forwards; }
+    @keyframes nav-peek-time { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+}
+
+/* Floating glass panel: opens from the top right with a soft spring. */
+.nav-pop {
+    /* Rendered through a portal at <body> level and placed by JS: nested inside the navbar its
+       own backdrop-filter could not blur the page below (a backdrop-filter only sees what its
+       nearest backdrop-filter ancestor painted), so the page showed straight through. */
+    position: fixed;
+    z-index: 1500;
+    width: 380px;
+    max-width: calc(100vw - 24px);
+    max-height: 520px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 16px;
+    background: var(--sh-pop-fill);
+    border: 1px solid var(--sh-pop-line);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    box-shadow: var(--sh-pop-shadow), inset 0 1px 0 var(--sh-bevel);
+    transform-origin: top right;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .nav-pop { animation: nav-pop-in var(--dx-dur-soft) var(--dx-ease-soft) backwards; }
+    @keyframes nav-pop-in {
+        from { opacity: 0; transform: scale(0.92) translateY(-6px); }
+        to { opacity: 1; transform: none; }
+    }
+}
+.nav-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--sh-pop-divider);
+}
+.nav-pop-title { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-strong); }
+.nav-pop-link {
+    border: 0;
+    background: transparent;
+    padding: 6px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 0.8rem;
+    line-height: 1;
+    color: var(--sh-focus);
+}
+.nav-pop-link:hover { background: var(--sh-row-hover); }
+.nav-pop-link:focus-visible { outline: 2px solid var(--sh-focus); outline-offset: 1px; }
+.nav-pop-list { overflow-y: auto; }
+.nav-note {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    width: 100%;
+    padding: 14px 18px;
+    border: 0;
+    border-bottom: 1px solid var(--sh-pop-divider);
+    background: transparent;
+    text-align: left;
+    font-family: inherit;
+    color: inherit;
+}
+.nav-note.is-unread { background: var(--sh-row-unread); cursor: pointer; }
+.nav-note.is-unread:hover { background: var(--sh-row-hover); }
+.nav-note-dot { flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; }
+.nav-note-body { flex: 1; min-width: 0; }
+.nav-note-title { margin: 0 0 3px; font-weight: 600; font-size: 0.88rem; color: var(--text-strong); }
+.nav-note-text { margin: 0 0 6px; font-size: 0.8rem; line-height: 1.5; color: var(--text-body); }
+.nav-note-time { margin: 0; font-size: 0.7rem; font-weight: 500; color: var(--text-muted); }
+.nav-note-unread-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--sh-focus); }
+.nav-pop-empty { padding: 48px 20px; text-align: center; color: var(--text-muted); }
+
+/* ---------- 7. Search dialog (Ctrl/Cmd + K) ---------- */
+.search-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 14vh 16px 16px;
+    background: var(--sh-scrim);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+}
+.search-dialog {
+    width: min(640px, 100%);
+    max-height: 70vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 18px;
+    background: var(--sh-pop-fill-strong);
+    border: 1px solid var(--sh-pop-line);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: var(--sh-pop-shadow), inset 0 1px 0 var(--sh-bevel);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .search-overlay { animation: dx-fade 160ms ease-out; }
+    .search-dialog { animation: search-in var(--dx-dur-soft) var(--dx-ease-soft) backwards; transform-origin: 50% 0; }
+    @keyframes search-in {
+        from { opacity: 0; transform: translateY(-14px) scale(0.97); }
+        to { opacity: 1; transform: none; }
+    }
+}
+.search-input-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px;
+    height: 58px;
+    border-bottom: 1px solid var(--sh-pop-divider);
+    color: var(--text-muted);
+}
+.search-input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    font-family: inherit;
+    font-weight: 500;
+    font-size: 1.02rem;
+    line-height: 1;
+    color: var(--text-strong);
+}
+.search-input::placeholder { color: var(--text-muted); }
+.search-results { overflow-y: auto; padding: 6px; }
+.search-hint { padding: 22px 16px; text-align: center; font-size: 0.88rem; color: var(--text-muted); }
+.search-result {
+    display: block;
+    width: 100%;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+}
+.search-result.is-active,
+.search-result:hover { background: var(--sh-row-hover); }
+.search-result:focus-visible { outline: 2px solid var(--sh-focus); outline-offset: -2px; }
+.search-result-top { display: flex; justify-content: space-between; gap: 8px; }
+.search-result-ref { font-weight: 700; font-size: 0.86rem; color: var(--sh-focus); }
+.search-result-status { font-size: 0.72rem; color: var(--text-muted); }
+.search-result-name { font-size: 0.82rem; color: var(--text-body); }
+.search-result-meta { font-size: 0.74rem; color: var(--text-muted); }
+.search-foot {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    padding: 10px 16px;
+    border-top: 1px solid var(--sh-pop-divider);
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+.search-foot kbd {
+    display: inline-block;
+    min-width: 20px;
+    margin-right: 4px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: linear-gradient(180deg, var(--sh-key-top), var(--sh-key-bot));
+    border: 1px solid var(--sh-hair);
+    border-bottom: 2px solid var(--sh-key-edge);
+    text-align: center;
+    font: 600 0.68rem/1.2 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+    color: var(--sh-key-text);
+}
+
+/* ---------- 8. Sidebar ---------- */
+.sb {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 40;
+    width: var(--sb-w, 260px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: var(--sb-text);
+    /* No backdrop-filter. The fill is 86-92% opaque, so a blur showed almost nothing — but it
+       made the browser re-blur this whole 260px-wide column on every frame of the drifting
+       aurora behind it, which is what starved the pill's animation of frames. */
+    background: linear-gradient(180deg, var(--sb-top), var(--sb-bot));
+    border-right: 1px solid var(--sb-line);
+    box-shadow: var(--sb-shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+    /* Collapse/expand: the same no-overshoot curve, a touch quicker. (The spring made the
+       sidebar swing wider than 260px and settle back, re-flowing the page every frame.) */
+    .sb { transition: width 420ms var(--pill-ease), transform 420ms var(--pill-ease); }
+    .dx-shell > .app-global-content { transition: margin-left 420ms var(--pill-ease); }
+}
+
+.sb-brand { padding: 18px 16px 10px; }
+.sb-brand-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sb-brand-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sb-logo { flex: none; width: 36px; height: 36px; border-radius: 11px; }
+.sb-title {
+    margin: 0;
+    font-family: 'IBM Plex Sans Condensed', 'Inter', sans-serif;
+    font-weight: 600;
+    font-size: 1.3rem;
+    letter-spacing: -0.01em;
+    color: #ffffff;
+}
+.sb-dev {
+    display: block;
+    margin-top: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 0.72rem;
+    line-height: 1.3;
+    color: var(--sb-muted);
+    text-align: left;
+}
+.sb-dev:hover { color: #ffffff; text-decoration: underline; }
+.sb-dev:focus-visible,
+.sb-collapse:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: 2px; border-radius: 6px; }
+.sb-collapse {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    border: 1px solid var(--sb-card-line);
+    background: var(--sb-card-fill);
+    color: var(--sb-icon);
+    cursor: pointer;
+}
+.sb-collapse:hover { color: #ffffff; background: rgba(255, 255, 255, 0.14); }
+
+.sb-nav {
+    position: relative;
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 4px 12px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.sb-section {
+    padding: 16px 14px 6px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--sb-muted);
+    white-space: nowrap;
+}
+.sb-item {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    margin: 2px 0;
+    padding: 0 14px;
+    border-radius: 12px;
+    color: var(--sb-text);
+    text-decoration: none;
+    font-size: 0.9rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+.sb-item:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: -2px; }
+.sb-icon { flex: none; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; color: var(--sb-icon); }
+.sb-label { overflow: hidden; text-overflow: ellipsis; }
+.sb-item:hover { color: #ffffff; }
+.sb-item:hover .sb-icon { color: #ffffff; }
+/* Same weight as every other item on purpose: a weight change flips instantly at the click,
+   while the pill is still a long way off, and reflows the label. Colour does the work. */
+.sb-item[aria-current='page'] { color: #ffffff; }
+.sb-item[aria-current='page'] .sb-icon { color: #ffffff; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .sb-item { transition: color 160ms ease-out; }
+    .sb-icon { transition: transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1), color 160ms ease-out; }
+    .sb-item:hover .sb-icon { transform: translateY(-1px); }
+    .sb-item:active { transform: translateY(1px); transition: transform 90ms ease-out; }
+    /* The newly selected item's icon pops — as the pill LANDS, not the moment it is clicked.
+       --pill-dur is the length of that glide (set by the engine on the bar). It is a CSS
+       animation, so it replays on its own whenever an item starts matching aria-current. */
+    .sb-item[aria-current='page'] .sb-icon { animation: sb-icon-pop 420ms var(--pill-ease) calc(var(--pill-dur, 0ms) * 0.72); }
+    @keyframes sb-icon-pop {
+        0% { transform: scale(1); }
+        45% { transform: scale(1.16) rotate(3deg); }
+        100% { transform: scale(1); }
+    }
+}
+
+/* ---- The slide pill ---- */
+.glass-pill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 0;
+    border-radius: 12px;
+    pointer-events: none;
+    opacity: 0;
+    will-change: transform;
+}
+.glass-pill[data-visible='1'] { opacity: 1; }
+.glass-pill.is-instant { transition: none !important; }
+
+.glass-pill--nav {
+    background: linear-gradient(180deg, var(--pill-fill-top), var(--pill-fill-mid) 50%, var(--pill-fill-bot));
+    box-shadow:
+        inset 0 1.5px 0 var(--pill-bevel),
+        inset 0 -2px 3px var(--pill-shade),
+        inset 0 0 0 1px var(--pill-hair),
+        0 10px 20px -8px var(--pill-depth),
+        0 2px 3px rgba(0, 0, 0, 0.35),
+        var(--pill-extra-glow);
+}
+/* (The pill carries no live blur at all now: it was the first thing to go when frames were
+   dropped, and over a smooth dark fill it was invisible anyway.) */
+.glass-pill--nav::before {                  /* 3px edge light on the left */
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 22%;
+    bottom: 22%;
+    width: 3px;
+    border-radius: 0 4px 4px 0;
+    background: var(--pill-edge);
+    box-shadow: var(--pill-edge-glow);
+}
+.glass-pill--nav::after {                   /* reflected light + the travelling glint */
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.26), transparent 46%),
+        linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.5) 50%, transparent 80%);
+    background-size: 100% 100%, 60% 100%;
+    background-repeat: no-repeat;
+    background-position: 0 0, -130% 0;
+}
+.glass-pill--hover {
+    background: var(--pill-hover-fill);
+    box-shadow: inset 0 0 0 1px var(--pill-hover-ring);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .glass-pill--nav,
+    .glass-pill--tab { transition: transform var(--pill-dur, 520ms) var(--pill-ease), opacity 200ms ease-out; }
+    /* Tab bars have items of different widths, so their pill stretches as it glides. */
+    .glass-pill--tab { transition: transform var(--pill-dur, 520ms) var(--pill-ease), width var(--pill-dur, 520ms) var(--pill-ease), opacity 200ms ease-out; }
+    .glass-pill--hover { transition: transform 260ms var(--pill-ease), opacity 160ms ease-out; }
+    .glass-pill--nav.is-landed::after { animation: pill-glint 720ms ease-out; }
+    @keyframes pill-glint {
+        from { background-position: 0 0, -130% 0; }
+        to { background-position: 0 0, 230% 0; }
+    }
+}
+
+/* ---- Footer: user card + sign out ---- */
+.sb-footer { padding: 12px; border-top: 1px solid var(--sb-line); }
+.sb-usercard {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--sb-card-fill);
+    border: 1px solid var(--sb-card-line);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.sb-avatar {
+    flex: none;
+    width: 38px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: linear-gradient(180deg, #2f6db6, #174c86);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.9rem;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 8px -3px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme='dark'] .sb-avatar { background: linear-gradient(180deg, #ff8a2e, #e25b00); color: #1a0a00; }
+.sb-usertext { min-width: 0; }
+.sb-username { margin: 0; font-size: 0.88rem; font-weight: 600; color: #ffffff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-userrole { margin: 0; font-size: 0.74rem; text-transform: capitalize; color: var(--sb-muted); }
+
+.signout-btn {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    width: 100%;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--so-line);
+    background: linear-gradient(180deg, var(--so-top), var(--so-mid) 55%, var(--so-bot));
+    color: var(--sb-text);
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 0.88rem;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -8px rgba(0, 0, 0, 0.6);
+}
+/* A sharp reflection streak across the top; it hides while the button is working. */
+.signout-btn::before {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 2px;
+    height: 26%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent);
+    pointer-events: none;
+    z-index: 0;
+}
+.signout-btn > * { position: relative; z-index: 1; }
+.signout-btn:focus-visible { outline: 2px solid var(--sb-focus); outline-offset: 2px; }
+.signout-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, var(--so-warm-top), var(--so-warm-bot));
+    border-color: var(--so-warm-line);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 8px 16px -8px var(--so-warm-glow);
+}
+.so-icon { flex: none; width: 18px; height: 18px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.so-icon .so-door { stroke: #ff9b9b; transform-box: view-box; transform-origin: 3px 12px; }
+.signout-btn:hover .so-door,
+.signout-btn.is-leaving .so-door { stroke: #ffd0d0; }
+.so-check, .so-spinner { display: none; }
+.so-spinner {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #ffffff;
+    border-radius: 50%;
+}
+
+/* 2. Working: solid red, a progress line along the bottom, a spinner in place of the icon. */
+.signout-btn.is-processing {
+    background: linear-gradient(180deg, var(--so-red-top), var(--so-red-mid) 55%, var(--so-red-bot));
+    border-color: rgba(255, 190, 190, 0.5);
+    color: #ffffff;
+}
+.signout-btn.is-processing .so-icon:not(.so-check) { display: none; }
+.signout-btn.is-processing .so-spinner { display: block; }
+/* 3. Done: green, the check pops. */
+.signout-btn.is-success {
+    background: linear-gradient(180deg, var(--so-ok-top), var(--so-ok-mid) 55%, var(--so-ok-bot));
+    border-color: rgba(190, 255, 220, 0.55);
+    color: var(--so-ok-text);
+}
+.signout-btn.is-success .so-icon:not(.so-check) { display: none; }
+.signout-btn.is-success .so-check { display: inline-block; }
+.signout-btn.is-processing::before,
+.signout-btn.is-success::before { opacity: 0; }
+.signout-btn:disabled { cursor: progress; }
+.signout-btn::after {                       /* progress line */
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.92);
+    transform: scaleX(0);
+    transform-origin: left center;
+}
+.signout-btn.is-processing::after,
+.signout-btn.is-success::after { transform: scaleX(1); }
+.signout-btn.is-success::after { background: rgba(4, 40, 26, 0.55); }
+
+/* The hub's Logout: crimson, and sized to its label. */
+.signout-btn--crimson {
+    width: auto;
+    min-width: 118px;
+    border-color: #8e1c1c;
+    background: linear-gradient(180deg, var(--so-crimson-top), var(--so-crimson-mid) 55%, var(--so-crimson-bot));
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -1px 0 rgba(60, 0, 0, 0.4), 0 1px 2px rgba(15, 23, 42, 0.3), 0 10px 18px -10px rgba(190, 40, 40, 0.6);
+}
+.signout-btn--crimson .so-door { stroke: #ffd9d9; }
+.signout-btn--crimson:hover:not(:disabled) {
+    background: linear-gradient(180deg, var(--so-crimson-top), var(--so-crimson-mid) 55%, var(--so-crimson-bot));
+    border-color: #8e1c1c;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 -1px 0 rgba(60, 0, 0, 0.4), 0 1px 2px rgba(15, 23, 42, 0.3), 0 14px 22px -10px rgba(190, 40, 40, 0.7);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .signout-btn { transition: background-color 200ms ease-out, border-color 200ms ease-out, color 200ms ease-out, box-shadow 200ms ease-out; }
+    .signout-btn--crimson:hover:not(:disabled) { transform: translateY(-1px); }
+    .signout-btn .so-arrow { transition: transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1), opacity 200ms; }
+    /* Hover nudges the arrow 3px toward the door. */
+    .signout-btn:hover:not(:disabled) .so-arrow { transform: translateX(3px); }
+    /* 1. Leaving: the arrow shoots out and fades; the door swings on its hinge (3D, on a tiny icon only). */
+    .signout-btn.is-leaving .so-arrow { transform: translateX(13px); opacity: 0; transition: transform 300ms cubic-bezier(0.5, 0, 0.9, 0.4), opacity 300ms; }
+    .signout-btn.is-leaving .so-door { transform: perspective(60px) rotateY(-24deg); transition: transform 300ms ease-in; }
+    .so-spinner { animation: so-spin 700ms linear infinite; }
+    @keyframes so-spin { to { transform: rotate(360deg); } }
+    .signout-btn.is-processing::after { animation: so-grow 500ms linear both; }
+    @keyframes so-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .signout-btn.is-success .so-check { animation: so-check-pop 380ms var(--dx-ease-snappy); }
+    @keyframes so-check-pop {
+        0% { transform: scale(0.4); opacity: 0; }
+        65% { transform: scale(1.25); opacity: 1; }
+        100% { transform: scale(1); opacity: 1; }
+    }
+}
+
+/* The navbar already has the sidebar toggle (and Ctrl+B). The copy inside the sidebar is for
+   phones only, where the drawer covers the navbar's button — on desktop two toggles side by
+   side was just clutter. */
+@media (min-width: 768px) {
+    .sb-collapse { display: none; }
+}
+
+/* ---- Collapsed rail (desktop) ---- */
+@media (min-width: 768px) {
+    .sb.is-collapsed .sb-label,
+    .sb.is-collapsed .sb-section,
+    .sb.is-collapsed .sb-title,
+    .sb.is-collapsed .sb-dev,
+    .sb.is-collapsed .sb-usertext,
+    .sb.is-collapsed .signout-label { display: none; }
+    .sb.is-collapsed .sb-brand-row { flex-direction: column; gap: 12px; }
+    .sb.is-collapsed .sb-brand { padding-left: 0; padding-right: 0; display: flex; justify-content: center; }
+    .sb.is-collapsed .sb-brand-main { justify-content: center; }
+    .sb.is-collapsed .sb-item { justify-content: center; padding: 0; }
+    .sb.is-collapsed .sb-nav { padding-left: 10px; padding-right: 10px; }
+    .sb.is-collapsed .sb-usercard { justify-content: center; padding: 8px 0; }
+    .sb.is-collapsed .signout-btn { padding: 0; }
+    /* Between sections a hairline stands in for the hidden titles. */
+    .sb.is-collapsed .sb-section + .sb-item { margin-top: 2px; }
+}
+
+/* ---- Mobile: the sidebar is a drawer ---- */
+.sb-scrim { display: none; }
+@media (max-width: 767px) {
+    .sb { width: 260px; transform: translateX(-100%); }
+    .sb.is-open { transform: none; }
+    .sb-scrim {
+        position: fixed;
+        inset: 0;
+        z-index: 39;
+        display: block;
+        background: var(--sh-scrim);
+    }
+    .app-navbar { padding: 0 12px; }
+    .navbar-right { gap: 8px; }
+}
+
+/* ---- Intro on sign-in: brand, every entry, then the user card, top to bottom ---- */
+@media (prefers-reduced-motion: no-preference) {
+    .sidebar-intro .sb-brand,
+    .sidebar-intro .sb-section,
+    .sidebar-intro .sb-item,
+    .sidebar-intro .sb-usercard {
+        animation: sb-intro 400ms var(--dx-ease-out) backwards;
+        animation-delay: calc(var(--i, 0) * 55ms);
+    }
+    @keyframes sb-intro {
+        from { opacity: 0; transform: translateX(-12px); }
+        to { opacity: 1; transform: none; }
+    }
+    /* The item's own animation would be replaced by the intro one; keep the icon pop. */
+    .sidebar-intro .sb-item[aria-current='page'] .sb-icon { animation: none; }
+}
+
+
+/* ---- Tab bars: the same pill engine, brand-blue lozenge ---- */
+.glass-tabs {
+    position: relative;
+    display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 14px;
+    background: var(--dx-glass-fill-strong);
+    border: 1px solid var(--dx-glass-line);
+    /* A recessed groove the lozenge slides in. */
+    box-shadow: inset 0 2px 5px rgba(19, 28, 43, 0.12), 0 1px 0 var(--sh-crisp);
+}
+.glass-tab {
+    position: relative;
+    z-index: 1;
+    height: 38px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-body);
+    font-family: inherit;
+    font-size: 0.92rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.glass-tab:hover { color: var(--text-strong); }
+.glass-tab-count { margin-left: 6px; font-weight: 600; opacity: 0.85; }
+.glass-tab[aria-selected='true'] { color: #ffffff; }
+.glass-tab:focus-visible { outline: 2px solid var(--sh-focus); outline-offset: 1px; }
+.glass-pill--tab {
+    /* White text sits on this, so it uses the same AA-checked blues as the primary button. */
+    background: linear-gradient(180deg, var(--dx-primary-top), var(--dx-primary-bot));
+    border-radius: 10px;
+    box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.4), inset 0 -2px 3px rgba(0, 0, 0, 0.3), 0 8px 14px -8px var(--dx-primary-glow);
+}
+:root[data-theme='dark'] .glass-tabs { box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55), 0 1px 0 var(--sh-crisp); }
+
+/* ---------- 9. Print ---------- */
+@media print {
+    .sb, .sb-scrim, .app-navbar, .theme-ripple { display: none !important; }
+    .app-global-content { margin-left: 0 !important; }
+}

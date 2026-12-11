@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { formatDateTime } from '../utils/datetime';
+import Select from '../components/Select';
+import EmptyState from '../components/EmptyState';
 
 const ReminderHistoryPage = () => {
     const { getToken } = useAuth();
@@ -82,9 +84,7 @@ const ReminderHistoryPage = () => {
         if (!filteredRows.length) {
             return [(
                 <tr key="empty-row">
-                    <td colSpan="11" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No reminder records found for the selected filters.
-                    </td>
+                    <td colSpan="11" style={{ padding: 0 }}><EmptyState icon="search" title="No reminder records found for the selected filters." compact /></td>
                 </tr>
             )];
         }
@@ -166,20 +166,20 @@ const ReminderHistoryPage = () => {
             <div style={{ display: 'grid', gridTemplateColumns: '220px 260px 1fr', gap: '0.8rem', marginBottom: '1rem' }}>
                 <div>
                     <label className="input-label" htmlFor="reminder-module-filter">Module</label>
-                    <select id="reminder-module-filter" className="input-field" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
+                    <Select id="reminder-module-filter" className="input-field" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
                         <option value="all">All</option>
                         <option value="asset">Asset</option>
                         <option value="jcc">JCC</option>
-                    </select>
+                    </Select>
                 </div>
                 <div>
                     <label className="input-label" htmlFor="reminder-type-filter">Reminder Type</label>
-                    <select id="reminder-type-filter" className="input-field" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                    <Select id="reminder-type-filter" className="input-field" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
                         <option value="all">All</option>
                         {reminderTypeOptions.map((option) => (
                             <option key={option.value} value={option.value}>{option.label}</option>
                         ))}
-                    </select>
+                    </Select>
                 </div>
                 <div>
                     <label className="input-label" htmlFor="reminder-history-search">Search</label>

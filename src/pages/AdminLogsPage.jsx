@@ -3,6 +3,9 @@ import DatePicker from '../components/DatePicker';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import * as XLSX from 'xlsx';
 import { parseServerDate } from '../utils/datetime';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton, SkeletonRows } from '../components/PageSkeleton';
+import EmptyState from '../components/EmptyState';
 
 const DEFAULT_FILTERS = {
     userName: '',
@@ -250,19 +253,13 @@ const AdminLogsPage = () => {
 
     const renderTableRows = () => {
         if (loading) {
-            return [(
-                <tr key="loading-row">
-                    <td colSpan="7" style={{ textAlign: 'center', padding: '2rem' }}>Loading activity logs...</td>
-                </tr>
-            )];
+            return [<SkeletonRows key="loading-row" rows={6} columns={7} />];
         }
 
         if (rows.length === 0) {
             return [(
                 <tr key="empty-row">
-                    <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                        No activity logs found for selected filters.
-                    </td>
+                    <td colSpan="7" style={{ padding: 0 }}><EmptyState icon="search" title="No activity logs found for selected filters." compact /></td>
                 </tr>
             )];
         }
@@ -343,7 +340,7 @@ const AdminLogsPage = () => {
 
                     <div>
                         <label className="input-label" htmlFor="activity-event-type-filter">Event Type</label>
-                        <select
+                        <Select
                             id="activity-event-type-filter"
                             className="input-field"
                             value={filters.eventType}
@@ -354,12 +351,12 @@ const AdminLogsPage = () => {
                             <option value="screen">Screen</option>
                             <option value="action">Action</option>
                             <option value="error">Error</option>
-                        </select>
+                        </Select>
                     </div>
 
                     <div>
                         <label className="input-label" htmlFor="activity-module-filter">Module</label>
-                        <select
+                        <Select
                             id="activity-module-filter"
                             className="input-field"
                             value={filters.module}
@@ -370,12 +367,12 @@ const AdminLogsPage = () => {
                                     {option === 'all' ? 'All' : option}
                                 </option>
                             ))}
-                        </select>
+                        </Select>
                     </div>
 
                     <div>
                         <label className="input-label" htmlFor="activity-success-filter">Result</label>
-                        <select
+                        <Select
                             id="activity-success-filter"
                             className="input-field"
                             value={filters.success}
@@ -384,7 +381,7 @@ const AdminLogsPage = () => {
                             <option value="all">All</option>
                             <option value="true">Success</option>
                             <option value="false">Failure</option>
-                        </select>
+                        </Select>
                     </div>
 
                     <div>
@@ -431,7 +428,7 @@ const AdminLogsPage = () => {
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <label className="input-label" htmlFor="activity-timezone" style={{ marginBottom: 0 }}>Timezone</label>
-                        <select
+                        <Select
                             id="activity-timezone"
                             className="input-field"
                             style={{ width: '130px', padding: '0.5rem 0.75rem' }}
@@ -441,10 +438,10 @@ const AdminLogsPage = () => {
                             <option value="local">Local</option>
                             <option value="ist">IST</option>
                             <option value="utc">UTC</option>
-                        </select>
+                        </Select>
 
                         <label className="input-label" htmlFor="activity-page-size" style={{ marginBottom: 0 }}>Rows</label>
-                        <select
+                        <Select
                             id="activity-page-size"
                             className="input-field"
                             style={{ width: '100px', padding: '0.5rem 0.75rem' }}
@@ -457,7 +454,7 @@ const AdminLogsPage = () => {
                             {PAGE_SIZE_OPTIONS.map((size) => (
                                 <option key={size} value={size}>{size}</option>
                             ))}
-                        </select>
+                        </Select>
 
                         <button type="button" className="btn btn-outline" onClick={clearFilters}>Clear Filters</button>
                         <button type="button" className="btn btn-outline" onClick={() => handleExport('csv')} disabled={Boolean(exporting)}>

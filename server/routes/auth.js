@@ -823,6 +823,9 @@ router.post('/login', validateRequest(loginSchema), async (req, res) => {
             is_printer_operator: user.is_printer_operator || 0,
             is_printer_coordinator: user.is_printer_coordinator || 0,
             is_rate_approver: user.is_rate_approver || 0,
+            is_logistics_manager: user.is_logistics_manager || 0,
+            logistics_roles: user.logistics_roles || '',
+            is_logistics_receiver: user.is_logistics_receiver || 0,
             location_id: user.location_id || null,
             session_token: sessionToken  // Embed session token in JWT for validation
         };
@@ -848,7 +851,14 @@ router.post('/login', validateRequest(loginSchema), async (req, res) => {
         res.json({ token, user: userData, sessionTimeoutHours: sessionConfig.hours });
     } catch (error) {
         console.error('Login error:', error);
-        res.status(500).json({ error: 'Login failed' });
+        // In production the failure reason stays server-side (it can contain
+        // SQL/driver internals). Outside production, return it so a 500 on
+        // /api/auth/login can be diagnosed from the browser console alone.
+        const body = { error: 'Login failed' };
+        if (!env.isProduction) {
+            body.details = error?.message || String(error);
+        }
+        res.status(500).json(body);
     }
 });
 

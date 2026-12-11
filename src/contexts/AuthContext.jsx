@@ -1,5 +1,5 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
-import { useDialog } from '../components/DialogProvider';
+import { setAuthNotice } from '../utils/authNotice';
 
 const AuthContext = createContext(null);
 
@@ -108,6 +108,7 @@ export const AuthProvider = ({ children }) => {
             localStorage.removeItem('token');
             localStorage.removeItem('user');
             localStorage.removeItem('sessionExpiry');
+            setAuthNotice('expired', 'Your session expired. Please sign in again.');
             setUser(null);
         } else if (token && userData) {
             // Session still valid - restore user
@@ -117,7 +118,12 @@ export const AuthProvider = ({ children }) => {
         setLoading(false);
     }, []);
 
-    const login = async (identifier, password) => {
+    // `options.deferCommit`: authenticate, but do NOT store the session or set the user yet — hand
+    // back `{ user, commit }` instead. Setting the user is what makes the router swap /login for
+    // the hub on the spot, which would cut off the sign-in screen's success state and fade-out.
+    // The sign-in screen calls commit() itself once that choreography has played. Without the
+    // option the behaviour is exactly as before.
+    const login = async (identifier, password, options = {}) => {
         try {
             const deviceId = getOrCreateDeviceId();
 
@@ -140,28 +146,34 @@ export const AuthProvider = ({ children }) => {
                 const fallbackMessage = response.status >= 500
                     ? 'Server error while logging in. Please try again in a moment.'
                     : 'Login failed';
-                // Surface specific device-binding error codes
-                if (data?.code === 'DEVICE_MISMATCH' || data?.code === 'DEVICE_TAKEN') {
-                    throw new Error(data?.error || 'Device binding error');
-                }
-                throw new Error(data?.error || fallbackMessage);
+                // The sign-in screen words each case itself, so the error carries what the server said
+                // (device-binding, locked, rate limited, directory down) alongside the message.
+                const failure = new Error(data?.error || (data?.code === 'DEVICE_MISMATCH' || data?.code === 'DEVICE_TAKEN' ? 'Device binding error' : fallbackMessage));
+                failure.code = data?.code;
+                failure.status = response.status;
+                failure.lockUntil = data?.lockUntil;
+                throw failure;
             }
 
             if (!data || !data.token || !data.user) {
                 throw new Error('Invalid login response from server. Please contact administrator.');
             }
 
-            localStorage.setItem('token', data.token);
-            localStorage.setItem('user', JSON.stringify(data.user));
-            // Set session expiry based on backend configuration
-            localStorage.setItem('sessionExpiry', String(Date.now() + getSessionDurationMs(data.sessionTimeoutHours)));
-            setUser(data.user);
+            const commit = () => {
+                localStorage.setItem('token', data.token);
+                localStorage.setItem('user', JSON.stringify(data.user));
+                // Set session expiry based on backend configuration
+                localStorage.setItem('sessionExpiry', String(Date.now() + getSessionDurationMs(data.sessionTimeoutHours)));
+                setUser(data.user);
+            };
 
-            if (Number(data.user.profile_completed ?? 0) !== 1) {
-                return { ...data.user, requiresProfileCompletion: true };
-            }
+            const result = Number(data.user.profile_completed ?? 0) !== 1
+                ? { ...data.user, requiresProfileCompletion: true }
+                : data.user;
 
-            return data.user;
+            if (options.deferCommit) return { user: result, commit };
+            commit();
+            return result;
         } catch (error) {
             throw error;
         }
@@ -221,6 +233,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         localStorage.removeItem('sessionExpiry');
+        setAuthNotice('signedout', "You've been signed out.");
         setUser(null);
     };
 
@@ -229,7 +242,6 @@ export const AuthProvider = ({ children }) => {
         setUser(nextUser);
         localStorage.setItem('user', JSON.stringify(nextUser));
     };
-    const dialog = useDialog();
 
     // ===== Global Fetch Interceptor for session invalidation =====
     useEffect(() => {
@@ -263,9 +275,10 @@ export const AuthProvider = ({ children }) => {
                         localStorage.removeItem('token');
                         localStorage.removeItem('user');
                         localStorage.removeItem('sessionExpiry');
+                        // The page reloads straight away, so a popup would vanish unread: the reason is
+                        // handed to the sign-in screen, which shows it above the form.
+                        setAuthNotice('terminated', body?.error || 'Your session has ended. Please sign in again.');
                         setUser(null);
-                        // Show message to user
-                        dialog.alert(body?.error || 'Your session has been terminated. Please log in again.');
                         window.location.href = '/login';
                     }
                 } catch (e) {

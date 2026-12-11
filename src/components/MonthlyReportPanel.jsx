@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { formatDate } from '../utils/datetime';
+import Select from './Select';
+import PageSkeleton, { TableSkeleton } from './PageSkeleton';
 
 // Monthly printing report — preview.
 //
@@ -173,37 +175,37 @@ const MonthlyReportPanel = ({ authHeaders }) => {
 
                 <div style={{ display: 'grid', gap: '0.6rem',
                               gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))' }}>
-                    <select className="input-field" value={filters.month} aria-label="Month"
+                    <Select className="input-field" value={filters.month} aria-label="Month"
                             onChange={(e) => setFilter({ month: e.target.value })}>
                         {months.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-                    </select>
-                    <select className="input-field" value={filters.manager} aria-label="Manager"
+                    </Select>
+                    <Select className="input-field" value={filters.manager} aria-label="Manager"
                             onChange={(e) => setFilter({ manager: e.target.value, member: '' })}>
                         <option value="">All managers</option>
                         {options.managers.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-                    </select>
-                    <select className="input-field" value={filters.member} aria-label="Team member"
+                    </Select>
+                    <Select className="input-field" value={filters.member} aria-label="Team member"
                             onChange={(e) => setFilter({ member: e.target.value })}>
                         <option value="">All team members</option>
                         {visibleMembers.map((m) => (
                             <option key={m.value} value={m.value}>{m.label}{m.ps ? ` (${m.ps})` : ''}</option>
                         ))}
-                    </select>
-                    <select className="input-field" value={filters.department} aria-label="Department"
+                    </Select>
+                    <Select className="input-field" value={filters.department} aria-label="Department"
                             onChange={(e) => setFilter({ department: e.target.value })}>
                         <option value="">All departments</option>
                         {options.departments.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
-                    <select className="input-field" value={filters.debit_code} aria-label="Debit code"
+                    </Select>
+                    <Select className="input-field" value={filters.debit_code} aria-label="Debit code"
                             onChange={(e) => setFilter({ debit_code: e.target.value })}>
                         <option value="">All debit codes</option>
                         {options.debit_codes.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
-                    <select className="input-field" value={filters.project} aria-label="Project"
+                    </Select>
+                    <Select className="input-field" value={filters.project} aria-label="Project"
                             onChange={(e) => setFilter({ project: e.target.value })}>
                         <option value="">All projects</option>
                         {options.projects.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
+                    </Select>
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -232,10 +234,7 @@ const MonthlyReportPanel = ({ authHeaders }) => {
             </div>
 
             {loading && (
-                <div className="glass-card" style={{ textAlign: 'center', padding: '2rem' }}>
-                    <div className="spinner" style={{ margin: '0 auto 0.75rem' }}></div>
-                    <span className="text-muted">Loading {monthLabel} report…</span>
-                </div>
+                <div className="glass-card"><TableSkeleton rows={5} columns={5} /></div>
             )}
 
             {!loading && error && (

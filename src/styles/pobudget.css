@@ -1,0 +1,105 @@
+/* ============================================================================
+   PO detail: budget donut and the claims behind each slice (components/PoBudgetBreakdown.jsx)
+   Colours are --stat-* tokens, so light and dark come from one definition. Motion (the list rows
+   arriving) is under prefers-reduced-motion: no-preference; the ring carries its own.
+   ============================================================================ */
+.pob {
+    margin-bottom: 0.5rem; padding: 14px 14px 12px; border-radius: 14px;
+    background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 26px -18px rgba(15, 23, 42, 0.3);
+}
+.pob.is-over { border-color: color-mix(in srgb, var(--stat-red) 55%, transparent); }
+.pob-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 10px; }
+.pob-title { margin: 0; font-size: 0.74rem; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.pob-used { font-size: 0.82rem; color: var(--text-muted, #64748b); }
+.pob-used b { color: var(--text-strong); }
+.pob-over { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; padding: 6px 10px; border-radius: 10px; font-size: 0.82rem; font-weight: 700; color: var(--stat-red); background: color-mix(in srgb, var(--stat-red) 11%, transparent); }
+.pob-none { font-size: 0.88rem; color: var(--text-muted, #64748b); }
+
+/* the ring sits above its legend in the narrow drawer */
+.pob .ch-ring { flex-direction: column; align-items: stretch; gap: 12px; }
+.pob .ch-ring-art { align-self: center; }
+/* stacked, the shared legend's 230px flex-basis would become its height */
+.pob .ch-legend { flex: none; width: 100%; max-width: none; min-width: 0; }
+
+.pob-detail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border, #e2e8f0); min-height: 58px; }
+.pob-hint { margin: 0; font-size: 0.82rem; color: var(--text-muted, #64748b); }
+.pob-list-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-size: 0.8rem; font-weight: 700; color: var(--text-strong); }
+.pob-list-head::before { content: ''; width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
+.pob-list ul { list-style: none; margin: 0; padding: 0; }
+.pob-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 5px 0; font-size: 0.82rem; }
+.pob-list li + li { border-top: 1px solid color-mix(in srgb, var(--border, #e2e8f0) 70%, transparent); }
+.pob-id { font-weight: 700; color: var(--text-strong); }
+.pob-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted, #64748b); }
+.pob-amt { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-body, #334155); }
+.pob-more { margin: 5px 0 0; font-size: 0.76rem; color: var(--text-muted, #64748b); }
+
+.pob-skel { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.pob-skel-ring { width: 150px; height: 150px; border-radius: 50%; }
+.pob-skel-lines { display: grid; gap: 9px; width: 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .pob-list li { animation: pob-in 320ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 45ms); }
+    @keyframes pob-in { from { opacity: 0; transform: translateX(10px); } }
+}
+
+/* ============================================================================
+   Claim form: the live PO budget bar (components/PoLiveBudget.jsx)
+   Segments move with transform only, so typing stays smooth.
+   ============================================================================ */
+.plb {
+    --claim: var(--stat-blue);
+    margin-top: 14px; padding: 13px 15px 12px; border-radius: 14px;
+    background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 26px -20px rgba(15, 23, 42, 0.35);
+}
+.plb[data-state='near'] { --claim: var(--stat-amber); border-color: color-mix(in srgb, var(--stat-amber) 55%, transparent); }
+.plb[data-state='over'] { --claim: var(--stat-red); border-color: color-mix(in srgb, var(--stat-red) 60%, transparent); }
+.plb-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.plb-title { font-size: 0.74rem; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted, #64748b); overflow-wrap: anywhere; }
+.plb-total { font-size: 0.9rem; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--text-strong); }
+
+.plb-track { position: relative; height: 14px; margin: 9px 0 11px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text-muted, #64748b) 18%, transparent); }
+.plb-track i { position: absolute; top: 0; bottom: 0; }
+.plb-used, .plb-claim { left: 0; width: 100%; transform-origin: left center; }
+.plb-used { background: color-mix(in srgb, var(--text-muted, #64748b) 75%, transparent); }
+.plb-claim { background: repeating-linear-gradient(-45deg, var(--claim) 0 7px, color-mix(in srgb, var(--claim) 72%, var(--surface, #fff)) 7px 14px); }
+/* where the budget ends, once the bar has to be longer than the budget */
+.plb-limit { width: 3px; margin-left: -1.5px; background: var(--text-strong, #0f172a); }
+
+.plb-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.plb-figures dt { display: flex; align-items: center; gap: 6px; font-size: 0.74rem; color: var(--text-muted, #64748b); }
+.plb-figures dt::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 3px; }
+.plb-figures dd { margin: 2px 0 0; font-size: 0.98rem; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--text-strong); overflow-wrap: anywhere; }
+.plb-figures .is-used dt::before { background: color-mix(in srgb, var(--text-muted, #64748b) 75%, transparent); }
+.plb-figures .is-claim dt::before { background: var(--claim); }
+.plb-figures .is-left dt::before { background: color-mix(in srgb, var(--text-muted, #64748b) 18%, transparent); }
+.plb[data-state='over'] .is-left dt::before { background: var(--stat-red); }
+.plb[data-state='over'] .is-left dd { color: var(--stat-red); }
+
+.plb-verdict { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 0.84rem; font-weight: 600; color: var(--text-muted, #64748b); }
+.plb-verdict svg { flex: none; }
+.plb[data-state='near'] .plb-verdict { color: var(--stat-amber); }
+.plb[data-state='over'] .plb-verdict { color: var(--stat-red); font-weight: 750; }
+.plb-note { font-size: 0.84rem; color: var(--text-muted, #64748b); }
+.plb-skel { height: 5.6rem; }
+/* in the Resubmit window it sits between rows of fields */
+.voucher-modal .plb { margin: 0 0 1.5rem; }
+
+@media (max-width: 480px) {
+    .plb-figures { grid-template-columns: 1fr; gap: 6px; }
+    .plb-figures > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .plb { animation: plb-in 320ms var(--dx-ease-out, ease-out) backwards; transition: border-color 200ms ease-out; }
+    @keyframes plb-in { from { opacity: 0; transform: translateY(8px); } }
+    .plb-used, .plb-claim { transition: transform 480ms var(--dx-ease-out, cubic-bezier(0.22, 1, 0.36, 1)); }
+    .plb-claim { animation: plb-grow 600ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes plb-grow { from { opacity: 0; } }
+    /* once, on becoming over budget */
+    .plb[data-state='over'] { animation: plb-in 320ms var(--dx-ease-out, ease-out) backwards, plb-shake 460ms ease-in-out; }
+    @keyframes plb-shake { 0%, 100% { transform: translateX(0); } 18% { transform: translateX(-8px); } 36% { transform: translateX(7px); } 54% { transform: translateX(-5px); } 72% { transform: translateX(3px); } }
+    .plb[data-state='over'] .plb-limit { animation: plb-limit 900ms ease-in-out 3; }
+    @keyframes plb-limit { 50% { opacity: 0.2; } }
+}

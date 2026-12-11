@@ -14,13 +14,15 @@ export default defineConfig({
     headers: {
       'Cache-Control': 'no-store, no-cache, must-revalidate',
     },
+    // 127.0.0.1 (IPv4) on purpose: the API binds 0.0.0.0, and `localhost` can
+    // resolve to ::1 — which is THIS dev server — turning the proxy into a loop.
     proxy: {
       '/api': {
-        target: 'http://localhost:8032',
+        target: 'http://127.0.0.1:8032',
         changeOrigin: true,
       },
       '/uploads': {
-        target: 'http://localhost:8032',
+        target: 'http://127.0.0.1:8032',
         changeOrigin: true,
       },
     },

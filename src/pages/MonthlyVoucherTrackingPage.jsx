@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton } from '../components/PageSkeleton';
 
 const MONTH_OPTIONS = [
   { value: '01', label: 'January' },
@@ -139,7 +141,7 @@ const MonthlyVoucherTrackingPage = () => {
           <div className="voucher-month-picker" role="group" aria-label="Billing month selector">
             <span className="voucher-month-label">Billing Month</span>
             <div className="voucher-month-select-wrap">
-              <select
+              <Select
                 className="input-field voucher-month-select"
                 value={selectedMonthValue}
                 onChange={(e) => handleMonthPartChange(e.target.value)}
@@ -147,8 +149,8 @@ const MonthlyVoucherTrackingPage = () => {
                 {MONTH_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 className="input-field voucher-month-select voucher-year-select"
                 value={selectedYear}
                 onChange={(e) => handleYearPartChange(e.target.value)}
@@ -156,14 +158,14 @@ const MonthlyVoucherTrackingPage = () => {
                 {yearOptions.map((year) => (
                   <option key={year} value={year}>{year}</option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
           <button onClick={() => fetchSummary(month)} className="btn btn-outline">Load Summary</button>
           <button onClick={handleGenerateMonthly} className="btn btn-primary">Generate</button>
         </div>
 
-        {summaryLoading ? <p>Loading monthly claims...</p> : (
+        {summaryLoading ? <TableSkeleton rows={5} columns={4} /> : (
           <>
             <div className="asset-voucher-grid">
               {monthlySummary.length === 0 && <p style={{ color: 'var(--text-muted)' }}>No monthly claims generated for this month.</p>}

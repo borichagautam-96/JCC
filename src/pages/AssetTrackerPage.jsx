@@ -3,6 +3,7 @@ import DatePicker from '../components/DatePicker';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
+import Select from '../components/Select';
 
 const formatAssetCategory = (category) => {
   const raw = String(category || '').trim();
@@ -142,9 +143,9 @@ const AssetTrackerPage = () => {
       });
 
       if (result.issued) {
-        await dialog.alert(`Asset created and issued successfully. UID: ${result.created.assetUid}`);
+        await dialog.alert(`Asset created and issued successfully. UID: ${result.created.assetUid}`, { modal: true });
       } else {
-        await dialog.alert(`Asset created successfully. UID: ${result.created.assetUid}`);
+        await dialog.alert(`Asset created successfully. UID: ${result.created.assetUid}`, { modal: true });
       }
       navigate('/return-tracker');
     } catch (error) {
@@ -504,7 +505,7 @@ const AssetTrackerPage = () => {
           </div>
           <div className="input-group">
             <label className="input-label" htmlFor="asset-category">Category</label>
-            <select id="asset-category" className={inputClass} value={assetForm.category} onChange={(e) => setAssetForm({ ...assetForm, category: e.target.value })}>
+            <Select id="asset-category" className={inputClass} value={assetForm.category} onChange={(e) => setAssetForm({ ...assetForm, category: e.target.value })}>
               <option value="laptop">Laptop</option>
               <option value="workstation">Workstation</option>
               <option value="monitor">Monitor</option>
@@ -512,7 +513,7 @@ const AssetTrackerPage = () => {
               <option value="server">Server</option>
               <option value="ups">UPS</option>
               <option value="other">Other</option>
-            </select>
+            </Select>
           </div>
           <div className="input-group">
             <label className="input-label" htmlFor="asset-vendor">Vendor Name</label>
@@ -552,12 +553,12 @@ const AssetTrackerPage = () => {
           <h3 style={{ marginTop: 0 }}>Issue Asset</h3>
           <div className="input-group">
             <label className="input-label" htmlFor="issue-asset-select">Select Asset</label>
-            <select id="issue-asset-select" required className={inputClass} value={selectedAssetId} onChange={(e) => setSelectedAssetId(e.target.value)}>
+            <Select id="issue-asset-select" required className={inputClass} value={selectedAssetId} onChange={(e) => setSelectedAssetId(e.target.value)}>
               <option value="">Select Asset</option>
               {assets.map((asset) => (
                 <option key={asset.id} value={asset.id}>{asset.asset_uid} | {formatAssetCategory(asset.category)} | {asset.asset_name} | {asset.status}</option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="input-group">
             <label className="input-label" htmlFor="issue-assigned-to">Assigned To</label>
@@ -576,11 +577,11 @@ const AssetTrackerPage = () => {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
             <div className="input-group">
               <label className="input-label" htmlFor="issue-billing-cycle">Billing Cycle</label>
-              <select id="issue-billing-cycle" className={inputClass} value={issueForm.chargeType} onChange={(e) => setIssueForm({ ...issueForm, chargeType: e.target.value })}>
+              <Select id="issue-billing-cycle" className={inputClass} value={issueForm.chargeType} onChange={(e) => setIssueForm({ ...issueForm, chargeType: e.target.value })}>
                 <option value="daily">Daily</option>
                 <option value="monthly">Monthly</option>
                 <option value="fixed">Fixed</option>
-              </select>
+              </Select>
             </div>
             <div className="input-group">
               <label className="input-label" htmlFor="issue-rate">Rate / Fixed Charge</label>

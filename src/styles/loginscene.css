@@ -1,0 +1,261 @@
+/* ============================================================================
+   Sign-in 3D scene — a claim travelling the approval route (JCC)
+   ----------------------------------------------------------------------------
+   Markup: components/LoginScene.jsx, mounted inside the sign-in brand pane.
+
+   House rules: only transform / translate / opacity are animated; all motion is inside
+   `prefers-reduced-motion: no-preference`; only containers are in 3D and nothing in the scene is
+   text. The un-animated styles below ARE the reduced-motion picture: every slab lit, the seal
+   standing on the last one, no document in flight.
+
+   One loop = 12s. The document's dwell on each slab:
+        slab 0   4% → 20%      slab 1  28% → 44%      slab 2  52% → 68%      slab 3  76% → 84%
+   Each slab lights when the document lands and stays lit until the reset at ~96%.
+   ============================================================================ */
+
+:root {
+    --ls-side: #15427a;
+    --ls-top: #2a69b0;
+    --ls-edge: rgba(255, 255, 255, 0.4);
+    --ls-floor: rgba(255, 255, 255, 0.05);
+    --ls-floor-line: rgba(255, 255, 255, 0.1);
+    --ls-lit-a: #ffd166;
+    --ls-lit-b: #f2a516;
+}
+:root[data-theme='dark'] {
+    --ls-side: #3a2210;
+    --ls-top: #5a361b;
+    --ls-edge: rgba(255, 190, 120, 0.4);
+    --ls-floor: rgba(255, 255, 255, 0.04);
+    --ls-floor-line: rgba(255, 255, 255, 0.08);
+    --ls-lit-a: #ffb066;
+    --ls-lit-b: #ff7a1a;
+}
+
+/* ---------- Stage ---------- */
+.lt-scene {
+    --ls-rx: calc(58deg + var(--lt-py, 0) * -4deg);
+    --ls-rz: calc(-32deg + var(--lt-px, 0) * 5deg);
+    --ls-scale: 0.72;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: none;
+    pointer-events: none;
+    perspective: 1500px;
+    perspective-origin: 73% 70%;
+}
+@media (min-width: 1040px) { .lt-scene { display: block; } }
+@media (min-width: 1280px) { .lt-scene { --ls-scale: 0.92; } }
+@media (min-width: 1600px) { .lt-scene { --ls-scale: 1.08; } }
+@media (min-width: 1900px) { .lt-scene { --ls-scale: 1.3; } }
+
+.ls-world {
+    position: absolute;
+    left: 73%;
+    top: 80%;
+    width: 420px;
+    height: 420px;
+    margin: -210px 0 0 -210px;
+    transform-style: preserve-3d;
+    transform: scale(var(--ls-scale)) rotateX(var(--ls-rx)) rotateZ(var(--ls-rz));
+}
+
+/* ---------- Floor ---------- */
+.ls-floor {
+    position: absolute;
+    inset: -56px;
+    border-radius: 34px;
+    border: 1px solid var(--ls-floor-line);
+    background:
+        linear-gradient(var(--ls-floor-line) 1px, transparent 1px) 0 0 / 38px 38px,
+        linear-gradient(90deg, var(--ls-floor-line) 1px, transparent 1px) 0 0 / 38px 38px,
+        radial-gradient(closest-side, rgba(255, 255, 255, 0.1), transparent),
+        var(--ls-floor);
+    -webkit-mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
+    mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
+}
+
+/* ---------- Trail between slabs ---------- */
+.ls-conn {
+    position: absolute;
+    left: calc(var(--x) * 1px);
+    top: calc(var(--y) * 1px - 3px);
+    width: 34px;
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.14);
+    transform: translateZ(1px);
+}
+.ls-conn-fill { position: absolute; inset: 0; border-radius: 3px; background: linear-gradient(90deg, var(--ls-lit-a), var(--ls-lit-b)); box-shadow: 0 0 10px var(--ls-lit-b); }
+
+/* ---------- Slabs ---------- */
+.ls-slab {
+    position: absolute;
+    left: calc(var(--x) * 1px - 35px);
+    top: calc(var(--y) * 1px - 35px);
+    width: 70px;
+    height: 70px;
+    transform-style: preserve-3d;
+}
+.ls-lift { position: absolute; inset: 0; transform-style: preserve-3d; translate: 0 0 7px; }
+.ls-layer { position: absolute; inset: 0; border-radius: 15px; background: var(--ls-side); transform: translateZ(var(--z)); }
+.ls-top {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 15px;
+    border: 1px solid var(--ls-edge);
+    background: linear-gradient(145deg, color-mix(in srgb, var(--ls-top) 78%, #fff), var(--ls-top));
+    transform: translateZ(10px);
+}
+.ls-top svg { position: relative; fill: none; stroke: rgba(255, 255, 255, 0.92); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ls-glow { position: absolute; inset: 0; background: linear-gradient(145deg, var(--ls-lit-a), var(--ls-lit-b)); opacity: 0.9; }
+.ls-top svg { stroke: #fff; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.28)); }
+
+/* ---------- The document ---------- */
+.ls-doc {
+    position: absolute;
+    left: -22px;
+    top: -29px;
+    width: 44px;
+    height: 58px;
+    padding: 8px 7px;
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    border-radius: 7px;
+    background: #ffffff;
+    box-shadow: 0 0 0 1px rgba(15, 30, 60, 0.12);
+    opacity: 0;
+    transform: translate3d(58px, 210px, 36px);
+}
+.ls-doc b { display: block; width: 55%; height: 6px; border-radius: 3px; background: var(--ls-lit-b); }
+.ls-doc i { display: block; height: 4px; border-radius: 2px; background: #c3cddd; }
+.ls-doc i:nth-of-type(2) { width: 80%; }
+.ls-doc i:nth-of-type(3) { width: 60%; }
+.ls-docshadow {
+    position: absolute;
+    left: -24px;
+    top: -31px;
+    width: 48px;
+    height: 62px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.42);
+    filter: blur(5px);
+    opacity: 0;
+    transform: translate3d(58px, 210px, 11.5px);
+}
+
+/* ---------- The seal: undoes the floor's tilt so it faces the viewer ---------- */
+.ls-seal {
+    position: absolute;
+    left: calc(var(--x) * 1px);
+    top: calc(var(--y) * 1px);
+    width: 0;
+    height: 0;
+    transform-style: preserve-3d;
+    transform: translateZ(14px) rotateZ(calc(-1 * var(--ls-rz))) rotateX(calc(-1 * var(--ls-rx)));
+}
+.ls-seal-in { position: absolute; left: -43px; bottom: 6px; width: 86px; height: 86px; transform-origin: 50% 100%; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.35)); }
+
+/* The sign-in succeeded: everything is already lit; the seal is the only thing that moves. */
+.lt-shell[data-phase='success'] .ls-doc,
+.lt-shell[data-phase='success'] .ls-docshadow { animation: none; opacity: 0; }
+.lt-shell[data-phase='success'] .ls-glow,
+.lt-shell[data-phase='success'] .ls-conn-fill { animation: none; opacity: 0.9; }
+.lt-shell[data-phase='success'] .ls-conn-fill { opacity: 1; }
+.lt-shell[data-phase='success'] .ls-lift { animation: none; translate: 0 0 7px; }
+
+/* ============================ Motion ============================ */
+@media (prefers-reduced-motion: no-preference) {
+    .lt-scene { animation: ls-in 1100ms 500ms var(--lt-ease, ease-out) both; }
+    @keyframes ls-in { from { opacity: 0; } to { opacity: 1; } }
+
+    /* The pointer tilts the floor a few degrees; the page writes --lt-px / --lt-py (-1..1). */
+    .ls-world { transition: transform 600ms var(--lt-ease, ease-out); }
+    .ls-world { animation: ls-bob 9s ease-in-out infinite alternate; }
+    @keyframes ls-bob { from { translate: 0 -5px; } to { translate: 0 6px; } }
+
+    .ls-doc { animation: ls-doc 12s linear infinite; }
+    .ls-docshadow { animation: ls-shadow 12s linear infinite; }
+    .ls-seal-in { animation: ls-seal 12s linear infinite; }
+
+    .ls-glow, .ls-conn-fill { opacity: 0; }
+    .ls-lift { translate: 0 0 0; }
+    .ls-on-0 { animation: ls-on-0 12s linear infinite; }
+    .ls-on-1 { animation: ls-on-1 12s linear infinite; }
+    .ls-on-2 { animation: ls-on-2 12s linear infinite; }
+    .ls-on-3 { animation: ls-on-3 12s linear infinite; }
+    .ls-up-0 { animation: ls-up-0 12s linear infinite; }
+    .ls-up-1 { animation: ls-up-1 12s linear infinite; }
+    .ls-up-2 { animation: ls-up-2 12s linear infinite; }
+    .ls-up-3 { animation: ls-up-3 12s linear infinite; }
+
+    /* Re-assert the finished picture after a successful sign-in (these come later, so they win). */
+    .lt-shell[data-phase='success'] .ls-glow,
+    .lt-shell[data-phase='success'] .ls-conn-fill { opacity: 1; }
+    .lt-shell[data-phase='success'] .ls-lift { translate: 0 0 7px; }
+    .lt-shell[data-phase='success'] .ls-seal-in { animation: ls-seal-land 620ms var(--lt-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both; }
+
+    /* Landing, a small hop to the next slab and the lift when it settles. */
+    @keyframes ls-doc {
+        0%   { opacity: 0; transform: translate3d(58px, 210px, 80px) rotateZ(0deg); }
+        4%   { opacity: 1; transform: translate3d(58px, 210px, 36px) rotateZ(0deg); }
+        20%  { opacity: 1; transform: translate3d(58px, 210px, 40px) rotateZ(0deg); }
+        24%  { opacity: 1; transform: translate3d(110px, 210px, 62px) rotateZ(-9deg); }
+        28%  { opacity: 1; transform: translate3d(162px, 210px, 36px) rotateZ(0deg); }
+        44%  { opacity: 1; transform: translate3d(162px, 210px, 40px) rotateZ(0deg); }
+        48%  { opacity: 1; transform: translate3d(214px, 210px, 62px) rotateZ(-9deg); }
+        52%  { opacity: 1; transform: translate3d(266px, 210px, 36px) rotateZ(0deg); }
+        68%  { opacity: 1; transform: translate3d(266px, 210px, 40px) rotateZ(0deg); }
+        72%  { opacity: 1; transform: translate3d(318px, 210px, 62px) rotateZ(-9deg); }
+        76%  { opacity: 1; transform: translate3d(370px, 210px, 36px) rotateZ(0deg); }
+        81%  { opacity: 1; transform: translate3d(370px, 210px, 42px) rotateZ(0deg); }
+        87%  { opacity: 0; transform: translate3d(370px, 210px, 84px) rotateZ(0deg); }
+        100% { opacity: 0; transform: translate3d(370px, 210px, 84px) rotateZ(0deg); }
+    }
+    @keyframes ls-shadow {
+        0%   { opacity: 0; transform: translate3d(58px, 210px, 11.5px) scale(0.8); }
+        4%   { opacity: 0.55; transform: translate3d(58px, 210px, 11.5px) scale(0.86); }
+        20%  { opacity: 0.55; transform: translate3d(58px, 210px, 11.5px) scale(0.86); }
+        24%  { opacity: 0.3; transform: translate3d(110px, 210px, 1.5px) scale(0.6); }
+        28%  { opacity: 0.55; transform: translate3d(162px, 210px, 11.5px) scale(0.86); }
+        44%  { opacity: 0.55; transform: translate3d(162px, 210px, 11.5px) scale(0.86); }
+        48%  { opacity: 0.3; transform: translate3d(214px, 210px, 1.5px) scale(0.6); }
+        52%  { opacity: 0.55; transform: translate3d(266px, 210px, 11.5px) scale(0.86); }
+        68%  { opacity: 0.55; transform: translate3d(266px, 210px, 11.5px) scale(0.86); }
+        72%  { opacity: 0.3; transform: translate3d(318px, 210px, 1.5px) scale(0.6); }
+        76%  { opacity: 0.55; transform: translate3d(370px, 210px, 11.5px) scale(0.86); }
+        81%  { opacity: 0.55; transform: translate3d(370px, 210px, 11.5px) scale(0.86); }
+        87%  { opacity: 0; transform: translate3d(370px, 210px, 11.5px) scale(0.5); }
+        100% { opacity: 0; transform: translate3d(370px, 210px, 11.5px) scale(0.5); }
+    }
+
+    /* Slab k lights as the document lands (4% + 24k) and stays lit until the reset. */
+    @keyframes ls-on-0 { 0%, 1% { opacity: 0; } 4%, 94% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    @keyframes ls-on-1 { 0%, 25% { opacity: 0; } 28%, 94% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    @keyframes ls-on-2 { 0%, 49% { opacity: 0; } 52%, 94% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    @keyframes ls-on-3 { 0%, 73% { opacity: 0; } 76%, 94% { opacity: 1; } 99%, 100% { opacity: 0; } }
+    @keyframes ls-up-0 { 0%, 1% { translate: 0 0 0; } 5%, 94% { translate: 0 0 7px; } 99%, 100% { translate: 0 0 0; } }
+    @keyframes ls-up-1 { 0%, 25% { translate: 0 0 0; } 29%, 94% { translate: 0 0 7px; } 99%, 100% { translate: 0 0 0; } }
+    @keyframes ls-up-2 { 0%, 49% { translate: 0 0 0; } 53%, 94% { translate: 0 0 7px; } 99%, 100% { translate: 0 0 0; } }
+    @keyframes ls-up-3 { 0%, 73% { translate: 0 0 0; } 77%, 94% { translate: 0 0 7px; } 99%, 100% { translate: 0 0 0; } }
+
+    /* The seal drops onto the last slab as the document dissolves, holds, then lets go. */
+    @keyframes ls-seal {
+        0%, 79% { opacity: 0; transform: translateY(-26px) scale(0.5); }
+        84% { opacity: 1; transform: translateY(2px) scale(1.12); }
+        87% { opacity: 1; transform: translateY(0) scale(1); }
+        93% { opacity: 1; transform: translateY(0) scale(1); }
+        98%, 100% { opacity: 0; transform: translateY(-8px) scale(0.92); }
+    }
+    @keyframes ls-seal-land {
+        from { opacity: 0; transform: translateY(-34px) scale(0.5); }
+        to { opacity: 1; transform: none; }
+    }
+}
+
+@media print { .lt-scene { display: none !important; } }

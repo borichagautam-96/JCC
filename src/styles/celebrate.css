@@ -1,0 +1,92 @@
+/* ============================================================================
+   "It worked" moments for the claim workflow (components/DecisionOverlays.jsx)
+   ----------------------------------------------------------------------------
+   ClaimSentOverlay (after submitting) and DecisionStamp (after approving or rejecting): a glass card
+   over a dimmed page. Only the card rises (translate + opacity); no text is ever scaled or tilted.
+   The seal and the reject stamp are pictures and carry their own motion. Everything that moves sits
+   under prefers-reduced-motion: no-preference; reduced motion shows the finished card.
+   ============================================================================ */
+
+.cs-scrim {
+    position: fixed; inset: 0; z-index: 100000;
+    display: grid; place-items: center; padding: 1rem;
+    background: rgba(8, 15, 30, 0.5);
+    -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+}
+.cs-card {
+    --cs-accent: var(--stat-blue, #2563eb);
+    position: relative; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    width: min(460px, 100%); padding: 28px 30px 24px;
+    border-radius: 22px;
+    color: var(--text-body, #334155);
+    background: var(--surface, #fff);
+    border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 30px 70px -24px rgba(8, 15, 30, 0.6), 0 8px 22px -10px rgba(8, 15, 30, 0.35);
+}
+.cs-scrim.is-approved .cs-card { --cs-accent: var(--stat-emerald, #10b981); }
+.cs-scrim.is-rejected .cs-card { --cs-accent: var(--stat-red, #dc2626); }
+/* a coloured edge along the top says which kind of moment this is */
+.cs-card::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--cs-accent); }
+
+.cs-kicker { font-size: 0.74rem; font-weight: 750; letter-spacing: 0.09em; text-transform: uppercase; color: var(--cs-accent); }
+.cs-no { margin: 6px 0 2px; font-size: 2rem; font-weight: 800; letter-spacing: 0.01em; color: var(--text-strong, #0f172a); }
+.cs-meta { margin: 0 0 6px; font-size: 0.95rem; color: var(--text-muted, #64748b); overflow-wrap: anywhere; }
+.cs-heading { margin: 10px 0 4px; font-size: 1.6rem; font-weight: 800; letter-spacing: -0.01em; color: var(--cs-accent); }
+.cs-line { margin: 2px 0 0; max-width: 34ch; font-size: 0.93rem; line-height: 1.5; }
+.cs-rail { width: 100%; margin: 20px 0 6px; padding-top: 14px; }
+.cs-next { margin: 8px 0 0; max-width: 36ch; font-size: 0.9rem; line-height: 1.5; color: var(--text-muted, #64748b); }
+.cs-btn { margin-top: 18px; min-width: 160px; justify-content: center; }
+.cs-kicker + .cs-heading { margin-top: 4px; }
+.cs-btn:focus-visible { outline: 2px solid var(--cs-accent); outline-offset: 3px; }
+
+/* time left before it closes itself: a thin bar that empties */
+.cs-timer { position: absolute; inset: auto 0 0 0; height: 3px; background: color-mix(in srgb, var(--cs-accent) 14%, transparent); }
+.cs-timer i { display: block; height: 100%; background: var(--cs-accent); transform-origin: left center; transform: scaleX(0); }
+
+/* ---- the reject stamp (a picture: ring, inner ring, cross) ---- */
+.rj-stamp { position: relative; flex: none; color: var(--stat-red, #dc2626); }
+.rj-stamp svg { display: block; overflow: visible; transform: rotate(-8deg); }
+.rj-wave { fill: none; stroke: currentColor; stroke-width: 3; opacity: 0; transform-box: fill-box; transform-origin: center; }
+
+:root[data-theme='dark'] .cs-card {
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 30px 70px -24px rgba(0, 0, 0, 0.85), 0 8px 22px -10px rgba(0, 0, 0, 0.6);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .cs-scrim { animation: cs-fade 240ms ease-out backwards; }
+    @keyframes cs-fade { from { opacity: 0; } }
+    .cs-card { animation: cs-rise 520ms var(--dx-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) backwards; }
+    @keyframes cs-rise { from { opacity: 0; transform: translateY(26px); box-shadow: 0 0 0 rgba(8, 15, 30, 0); } }
+
+    /* the text after the headline arrives a beat later, so the picture lands first */
+    .cs-no, .cs-meta, .cs-next, .cs-line, .cs-btn, .cs-heading { animation: cs-text 420ms var(--dx-ease-out, ease-out) backwards; }
+    .cs-no { animation-delay: 140ms; }
+    .cs-meta { animation-delay: 200ms; }
+    .cs-heading { animation-delay: 520ms; }
+    .cs-line { animation-delay: 620ms; }
+    .cs-next { animation-delay: 1150ms; }
+    .cs-btn { animation-delay: 1300ms; }
+    @keyframes cs-text { from { opacity: 0; transform: translateY(8px); } }
+
+    .cs-timer i { animation: cs-timer linear forwards; }
+    @keyframes cs-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+    .cs-timer i { transform: scaleX(1); }
+
+    /* the stamp slams down: it arrives big and tilted, lands hard, and a ring ripples out */
+    .rj-art { transform-box: fill-box; transform-origin: center; animation: rj-slam 640ms cubic-bezier(0.3, 0.7, 0.4, 1) backwards; }
+    @keyframes rj-slam {
+        0% { opacity: 0; transform: scale(1.9) rotate(-14deg); }
+        45% { opacity: 1; }
+        62% { transform: scale(0.92) rotate(2deg); }
+        78% { transform: scale(1.04) rotate(-1deg); }
+        100% { transform: none; }
+    }
+    .rj-wave { animation: rj-wave 700ms ease-out 360ms backwards; }
+    @keyframes rj-wave { 0% { opacity: 0.6; transform: scale(0.95); } 100% { opacity: 0; transform: scale(1.7); } }
+    /* a short shake as it lands: the card itself moves, only a few pixels */
+    .cs-scrim.is-rejected .cs-card { animation: cs-rise 520ms var(--dx-ease-out, ease-out) backwards, cs-thud 360ms ease-out 420ms; }
+    @keyframes cs-thud { 0%, 100% { translate: 0 0; } 25% { translate: -4px 1px; } 50% { translate: 3px -1px; } 75% { translate: -2px 0; } }
+}
+
+@media print { .cs-scrim { display: none !important; } }

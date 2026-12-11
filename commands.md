@@ -10,25 +10,20 @@ This produces `jcc-automation.tar`. Copy that file to the VM.
 
 ## On the VM
 
-**First, set the address users will actually type into their browser.** Edit
-`docker-compose.yml` and change `APP_BASE_URL` from `localhost` to the VM's
-hostname or IP:
-
-```yaml
-    environment:
-      - APP_BASE_URL=http://vpwdv060-r1:8033
-```
-
-or pass it without editing the file:
-
-```bash
-export APP_BASE_URL=http://vpwdv060-r1:8033
-```
-
-Then:
+`docker-compose.yml` already defaults `APP_BASE_URL` to
+**http://10.201.248.252:8033**, so on that VM you can just run:
 
 ```bash
 docker load -i jcc-automation.tar
+docker compose up -d
+```
+
+The app is then at **http://10.201.248.252:8033**.
+
+To deploy somewhere else, override it without editing the file:
+
+```bash
+export APP_BASE_URL=http://<other-host>:8033
 docker compose up -d
 ```
 
@@ -45,7 +40,20 @@ and the container prints a warning at startup.
 Check what a running container is using:
 
 ```bash
-docker exec jcc-automation printenv APP_BASE_URL
+docker exec jcc-automation printenv APP_BASE_URL ENABLE_PRINTING
+```
+
+Expected on this VM: `http://10.201.248.252:8033` and `true`.
+
+### Reaching it from other machines
+
+The server binds `0.0.0.0`, so it listens on every interface. If the app loads on
+the VM itself but not from another PC, it is the host firewall, not the app:
+
+```bash
+sudo firewall-cmd --permanent --add-port=8033/tcp && sudo firewall-cmd --reload
+# or, on Ubuntu/Debian:
+sudo ufw allow 8033/tcp
 ```
 
 ---

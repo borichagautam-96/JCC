@@ -3,6 +3,8 @@ import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { useNavigate } from 'react-router-dom';
 import { formatDate } from '../utils/datetime';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton } from '../components/PageSkeleton';
 
 const IncomingLettersPage = () => {
     const [letters, setLetters] = useState([]);
@@ -55,7 +57,7 @@ const IncomingLettersPage = () => {
 
             if (response.ok) {
                 const result = await response.json();
-                await dialog.alert(`Letter uploaded successfully! Reference: ${result.referenceNumber}`);
+                await dialog.alert(`Letter uploaded successfully! Reference: ${result.referenceNumber}`, { modal: true });
                 fetchLetters();
 
                 // Automatically trigger OCR processing
@@ -202,7 +204,7 @@ const IncomingLettersPage = () => {
                             }}
                         />
                     </div>
-                    <select
+                    <Select
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
                         style={{
@@ -219,7 +221,7 @@ const IncomingLettersPage = () => {
                         <option value="read">Read</option>
                         <option value="responded">Responded</option>
                         <option value="released">Released</option>
-                    </select>
+                    </Select>
                     <button
                         onClick={fetchLetters}
                         style={{
@@ -245,9 +247,7 @@ const IncomingLettersPage = () => {
                 boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
             }}>
                 {loading ? (
-                    <div style={{ padding: '3rem', textAlign: 'center' }}>
-                        <p>Loading letters...</p>
-                    </div>
+                    <div style={{ padding: '1.2rem' }}><TableSkeleton rows={5} columns={5} /></div>
                 ) : filteredLetters.length === 0 ? (
                     <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-faint)' }}>
                         <p>No incoming letters found. Upload a scanned letter to get started.</p>

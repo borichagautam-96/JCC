@@ -43,10 +43,15 @@ export const ThemeProvider = ({ children }) => {
     // (a permanent global transition would fight every other animation in the app).
     useEffect(() => {
         const root = document.documentElement;
+        // The theme switch swaps the palette itself inside a View Transition (see
+        // utils/themeReveal.js). If the attribute already says so, there is nothing left to
+        // fade — adding the cross-fade class now would only fight the reveal.
+        const alreadyApplied = root.getAttribute('data-theme') === theme;
         root.setAttribute('data-theme', theme);
         root.style.colorScheme = theme;
 
         if (firstRun.current) { firstRun.current = false; return; }
+        if (alreadyApplied) return;
 
         root.classList.add(SWITCH_CLASS);
         if (switchTimer.current) clearTimeout(switchTimer.current);

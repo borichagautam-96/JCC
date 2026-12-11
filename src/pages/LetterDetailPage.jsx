@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDate } from '../utils/datetime';
+import PageSkeleton from '../components/PageSkeleton';
 
 const LetterDetailPage = () => {
     const { id } = useParams();
@@ -78,7 +79,7 @@ const LetterDetailPage = () => {
 
             if (response.ok) {
                 const result = await response.json();
-                await dialog.alert(`Response created! Letter Number: ${result.letterNumber}`);
+                await dialog.alert(`Response created! Letter Number: ${result.letterNumber}`, { modal: true });
                 setShowResponseModal(false);
                 fetchLetterDetails();
             }
@@ -89,7 +90,7 @@ const LetterDetailPage = () => {
     };
 
     const handleRelease = async () => {
-        const confirmed = await dialog.confirm('Are you sure you want to release this letter?');
+        const confirmed = await dialog.confirm('Are you sure you want to release this letter?', { title: 'Release letter', confirmLabel: 'Release letter' });
         if (!confirmed) return;
 
         try {
@@ -109,7 +110,7 @@ const LetterDetailPage = () => {
     };
 
     if (loading) {
-        return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading letter details...</div>;
+        return <PageSkeleton rows={9} />;
     }
 
     if (!letter) {

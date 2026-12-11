@@ -1,0 +1,226 @@
+/* ============================================================================
+   Pending Approvals (CoordinatorPage): the card's "View Details" button and the bulk-action buttons.
+   The View button used to be styled inline and ended up white text on a white face; it is a class now,
+   with !important on colour and face so no global button rule can blank it. The bulk buttons say clearly
+   what they will do, and when nothing is selected they read as "not yet" (outlined, legible), not as
+   a faded grey slab. Loaded after hub.css.
+   ============================================================================ */
+
+.pa-card .pa-btn.pa-btn-view {
+    padding: 8px 12px; font-size: 0.84rem; font-weight: 650; cursor: pointer;
+    color: var(--primary, #0066cc) !important;
+    background: var(--surface, #fff) !important;
+    border: 1px solid color-mix(in srgb, var(--primary, #0066cc) 45%, var(--border, #cbd5e1)) !important;
+    box-shadow: none;
+}
+.pa-card .pa-btn.pa-btn-view:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--primary, #0066cc) 8%, var(--surface, #fff)) !important;
+    border-color: var(--primary, #0066cc) !important;
+}
+.pa-card .pa-btn.pa-btn-view:focus-visible { outline: 2px solid var(--primary, #0066cc); outline-offset: 2px; }
+
+.btn.pa-bulk {
+    display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 10px; font-size: 0.86rem; font-weight: 700; line-height: 1.2; cursor: pointer;
+    border: 1px solid transparent; color: #fff !important; text-shadow: none;
+}
+.btn.pa-bulk.pa-bulk-approve { background: #059669 !important; border-color: #047857; }
+.btn.pa-bulk.pa-bulk-reject { background: #dc2626 !important; border-color: #b91c1c; }
+.btn.pa-bulk:hover:not(:disabled) { filter: brightness(1.07); }
+.btn.pa-bulk:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: 2px; }
+/* Nothing selected yet: an outline in the button's own colour, full-strength text, no fade. */
+.btn.pa-bulk:disabled {
+    opacity: 1; cursor: not-allowed; box-shadow: none; filter: none;
+    background: transparent !important;
+}
+.btn.pa-bulk.pa-bulk-approve:disabled { color: var(--stat-emerald) !important; border: 1px dashed color-mix(in srgb, var(--stat-emerald) 55%, transparent); }
+.btn.pa-bulk.pa-bulk-reject:disabled { color: var(--stat-red) !important; border: 1px dashed color-mix(in srgb, var(--stat-red) 55%, transparent); }
+:root[data-theme='dark'] .pa-card .pa-btn.pa-btn-view { color: var(--stat-blue) !important; border-color: color-mix(in srgb, var(--stat-blue) 45%, transparent) !important; }
+
+/* ============================================================================
+   Review dialog (components/ApprovalReview.jsx): pinned header and footer, two-column body.
+   Re-uses the claim drawer's pieces (.cd-*). Colours are tokens.
+   ============================================================================ */
+.cd-banner.is-green { --c: var(--stat-emerald); }
+.app-modal.ar-modal { display: flex; flex-direction: column; width: min(1040px, 100%); max-height: calc(100vh - 2rem); padding: 0; overflow: hidden; }
+.ar-head { flex: none; padding: 18px 22px 0; background: var(--surface, #fff); border-bottom: 1px solid var(--border, #e2e8f0); }
+.ar-head .cd-steps { margin-bottom: 14px; }
+.ar-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ar-eyebrow { font-size: 0.72rem; font-weight: 750; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.ar-id-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.ar-id { margin: 0; font-size: 1.4rem; font-weight: 800; letter-spacing: -0.01em; color: var(--text-strong); }
+.ar-wait { padding: 2px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; color: var(--text-muted, #64748b); background: color-mix(in srgb, var(--text-muted, #64748b) 14%, transparent); }
+.ar-wait.is-stale { color: var(--stat-amber); background: color-mix(in srgb, var(--stat-amber) 14%, transparent); }
+.ar-wait.is-late { color: var(--stat-red); background: color-mix(in srgb, var(--stat-red) 14%, transparent); }
+
+.ar-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 22px; padding: 18px 22px; overscroll-behavior: contain; }
+@media (max-width: 860px) { .ar-body { grid-template-columns: 1fr; } }
+.ar-main { min-width: 0; }
+
+/* ---------- a claim that came back: the answer, and old → new ---------- */
+.cx { margin: 0 0 16px; padding: 12px 14px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 30%, var(--border, #e2e8f0)); background: color-mix(in srgb, var(--primary, #2563eb) 5%, var(--surface, #fff)); }
+.cx-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--text-strong, #0f172a); }
+.cx-title svg { color: var(--primary, #2563eb); }
+.cx-when { font-weight: 500; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+.cx-chat { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.cx-bubble { max-width: 88%; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--border, #e2e8f0); background: var(--surface, #fff); font-size: 0.86rem; line-height: 1.45; color: var(--text-body, #334155); overflow-wrap: anywhere; }
+.cx-bubble p { margin: 2px 0 0; white-space: pre-line; }
+.cx-bubble.is-ask { align-self: flex-start; border-bottom-left-radius: 4px; }
+.cx-bubble.is-answer { align-self: flex-end; border-bottom-right-radius: 4px; border-color: color-mix(in srgb, var(--primary, #2563eb) 35%, transparent); background: color-mix(in srgb, var(--primary, #2563eb) 12%, var(--surface, #fff)); }
+.cx-bubble.is-rejected { align-self: flex-start; border-bottom-left-radius: 4px; border-color: color-mix(in srgb, var(--stat-red, #dc2626) 40%, transparent); background: color-mix(in srgb, var(--stat-red, #dc2626) 8%, var(--surface, #fff)); }
+.cx-who { display: block; font-size: 0.74rem; font-weight: 700; color: var(--text-muted, #64748b); }
+.cx-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cx-list li { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border, #e2e8f0); background: var(--surface, #fff); font-size: 0.86rem; }
+.cx-label { color: var(--text-muted, #64748b); font-weight: 600; }
+.cx-values { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.cx-values del { color: var(--text-muted, #64748b); }
+.cx-values ins { text-decoration: none; font-weight: 700; color: var(--text-strong, #0f172a); }
+.cx-values svg { flex: none; color: var(--stat-amber, #d97706); }
+.cx p.cx-none { margin: 8px 0 0; font-size: 0.84rem; color: var(--text-muted, #64748b); }
+.cx .cx-bubble p.cx-none { margin-top: 2px; }
+
+/* the values that are new carry an amber mark where they sit in the claim */
+.ar-modal .cd-field.is-changed, .ar-modal .cd-money > .is-changed, .ar-modal .cd-purpose.is-changed, .ar-modal .cd-amount.is-changed {
+    border-radius: 10px; background-color: color-mix(in srgb, var(--stat-amber, #d97706) 11%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--stat-amber, #d97706) 45%, transparent);
+}
+.ar-modal .cd-field.is-changed, .ar-modal .cd-amount.is-changed { padding: 4px 8px; }
+.al-changed { border-radius: 8px; padding-left: 8px !important; padding-right: 8px !important; background: color-mix(in srgb, var(--stat-amber, #d97706) 11%, transparent) !important; }
+.al-tag { margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 0.66rem; font-weight: 700; color: var(--text-strong, #0f172a); background: color-mix(in srgb, var(--stat-amber, #d97706) 28%, transparent); }
+.ar-modal .cd-field.is-changed > dt::after, .ar-modal .ar-doc-title.is-changed::after, .ar-modal .cd-purpose.is-changed > span::after {
+    content: 'Changed'; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 0.66rem; font-weight: 700; letter-spacing: 0; text-transform: none;
+    color: var(--text-strong, #0f172a); background: color-mix(in srgb, var(--stat-amber, #d97706) 28%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .cx-bubble { animation: cx-left 420ms var(--dx-ease-out, ease-out) 220ms backwards; }
+    .cx-bubble.is-answer { animation-name: cx-right; animation-delay: 520ms; }
+    .cx-list li { animation: cx-up 360ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(760ms + var(--i) * 90ms); }
+    .ar-modal .is-changed:not(.ar-doc-title), .al-changed { animation: cx-glow 1100ms ease-out 900ms 1; }
+}
+@keyframes cx-left { from { opacity: 0; transform: translateX(-18px); } }
+@keyframes cx-right { from { opacity: 0; transform: translateX(18px); } }
+@keyframes cx-up { from { opacity: 0; transform: translateY(8px); } }
+@keyframes cx-glow { 35% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--stat-amber, #d97706) 30%, transparent); } }
+.ar-doc { min-width: 0; align-self: start; position: sticky; top: 0; }
+@media (max-width: 860px) { .ar-doc { position: static; } }
+.ar-doc-title { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 0.74rem; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.ar-doc-box { border: 1px solid var(--border, #e2e8f0); border-radius: 14px; overflow: hidden; background: var(--surface-2, #f8fafc); }
+.ar-doc-view { display: block; width: 100%; height: min(56vh, 520px); border: 0; object-fit: contain; background: #fff; }
+.ar-doc-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: var(--surface, #fff); border-top: 1px solid var(--border, #e2e8f0); }
+.ar-doc-empty { padding: 36px 14px; text-align: center; border-radius: 14px; border: 1px dashed var(--border-strong, #cbd5e1); color: var(--text-muted, #64748b); background: var(--surface-2, #f8fafc); }
+.ar-modal .cd-btn { --c: var(--text-body, #334155); display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 7px 13px; border-radius: 10px; cursor: pointer; text-decoration: none; font-family: inherit; font-size: 0.84rem; font-weight: 650; line-height: 1.2; color: var(--c); background: var(--surface-2, #f8fafc); border: 1px solid var(--border, #cbd5e1); box-shadow: none; }
+.ar-modal .cd-btn:hover:not(:disabled) { border-color: var(--primary); }
+.ar-modal .cd-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.ar-po { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2, #f8fafc); border: 1px solid var(--border, #e2e8f0); --c: var(--stat-emerald); }
+.ar-po.is-amber { --c: var(--stat-amber); }
+.ar-po.is-red { --c: var(--stat-red); }
+.ar-po-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 0.84rem; color: var(--text-body, #334155); }
+.ar-po-row b { color: var(--text-strong); }
+.ar-po-track { height: 6px; margin-top: 8px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--text-muted, #64748b) 20%, transparent); }
+.ar-po-track i { display: block; height: 100%; border-radius: inherit; transform-origin: left; background: var(--c); }
+.ar-po-note { margin-top: 6px; font-size: 0.78rem; color: var(--text-muted, #64748b); }
+
+/* ---------- Pinned footer: remark + decision ---------- */
+.ar-foot { flex: none; padding: 12px 22px 14px; background: var(--surface, #fff); border-top: 1px solid var(--border, #e2e8f0); }
+.ar-remark-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-bottom: 7px; }
+.ar-remark-head label { font-size: 0.86rem; font-weight: 700; color: var(--text-strong); }
+.ar-remark-head label span { margin-left: 6px; font-size: 0.76rem; font-weight: 500; color: var(--text-muted, #64748b); }
+.ar-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ar-modal .ar-chip { margin: 0; padding: 2px 10px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 0.76rem; font-weight: 650; box-shadow: none; color: var(--text-body, #334155); background: var(--surface, #fff); border: 1px solid var(--border, #cbd5e1); }
+.ar-modal .ar-chip:hover:not(:disabled) { border-color: var(--stat-red); }
+.ar-modal .ar-chip.is-on { color: var(--stat-red); border-color: var(--stat-red); background: color-mix(in srgb, var(--stat-red) 10%, var(--surface, #fff)); }
+.ar-textarea { width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 12px; border-radius: 10px; font: inherit; font-size: 0.92rem; resize: vertical; color: var(--text-body, #334155); background: var(--surface, #fff); border: 1px solid var(--border, #cbd5e1); }
+.ar-textarea:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.ar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.ar-next { flex: 1; min-width: 0; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+.ar-modal .ar-btn {
+    --c: var(--text-body, #334155);
+    display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 8px 15px; border-radius: 11px; cursor: pointer; font-family: inherit; font-size: 0.9rem; font-weight: 700; line-height: 1.2; box-shadow: none; text-shadow: none;
+    color: var(--c); background: var(--surface, #fff); border: 1.5px solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+.ar-modal .ar-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 10%, var(--surface, #fff)); border-color: var(--c); }
+.ar-modal .ar-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ar-modal .ar-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ar-modal .ar-cancel { border-color: transparent; background: transparent; color: var(--text-muted, #64748b); }
+.ar-modal .ar-info { --c: #d97706; }
+.ar-modal .ar-reject { --c: #dc2626; }
+.ar-modal .ar-approve { color: #fff; border-color: transparent; background: linear-gradient(135deg, #059669, #047857); box-shadow: 0 4px 14px rgba(5, 150, 105, 0.35); padding-left: 20px; padding-right: 22px; }
+.ar-modal .ar-approve:hover:not(:disabled) { background: linear-gradient(135deg, #059669, #047857); filter: brightness(1.07); box-shadow: 0 6px 20px rgba(5, 150, 105, 0.45); }
+
+/* Small screens: the dialog scrolls as one page (a pinned header and footer would leave no room for the claim). */
+@media (max-width: 860px) {
+    .app-modal.ar-modal { overflow-y: auto; }
+    .ar-body { flex: none; overflow: visible; }
+    .ar-next { flex-basis: 100%; order: 5; }
+    .ar-modal .ar-btn { flex: 1 1 auto; justify-content: center; }
+}
+
+/* ---------- Page header and section titles: the same calm card the other pages use ---------- */
+.pa-hero {
+    display: flex; align-items: center; gap: 16px; margin-bottom: 1.75rem; padding: 1.25rem 1.6rem; border-radius: 0.9rem;
+    background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+.pa-hero-icon {
+    display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 14px; color: var(--primary, #2563eb);
+    background: color-mix(in srgb, var(--primary, #2563eb) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary, #2563eb) 24%, transparent);
+}
+.pa-hero-title { margin: 0; font-size: 1.6rem; font-weight: 750; letter-spacing: -0.01em; color: var(--text-strong); }
+.pa-hero-sub { margin: 0.3rem 0 0; font-size: 0.96rem; color: var(--text-muted, #64748b); }
+.pa-section-title { display: flex; align-items: center; gap: 10px; margin: 0 0 1rem; font-size: 1.25rem; font-weight: 750; color: var(--text-strong); }
+.pa-count {
+    display: inline-grid; place-items: center; min-width: 28px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 0.82rem; font-weight: 800; font-variant-numeric: tabular-nums;
+    color: var(--primary, #2563eb); background: color-mix(in srgb, var(--primary, #2563eb) 12%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) { .pa-hero { animation: paHeroIn 350ms var(--dx-ease-out, ease-out) both; } @keyframes paHeroIn { from { opacity: 0; translate: 0 14px; } } }
+
+/* ============================================================================
+   Review dialog: depth and arrival
+   ----------------------------------------------------------------------------
+   The claim sits on raised cards, the attached document on a sheet of "paper", and the dialog's
+   parts arrive one after another (opacity + translate only; text never scales or tilts). The
+   pointer-only lift is for fine pointers. Everything that moves is under no-preference.
+   ============================================================================ */
+.ar-modal .cd-section {
+    padding: 14px 16px 4px; border-radius: 14px;
+    background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 24px -16px rgba(15, 23, 42, 0.22);
+}
+.ar-modal .ar-main .cd-banner { box-shadow: 0 8px 20px -14px rgba(15, 23, 42, 0.3); }
+/* the attached document: a sheet lifted off the page */
+.ar-doc-box {
+    position: relative;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 2px 4px rgba(15, 23, 42, 0.1), 0 22px 40px -20px rgba(15, 23, 42, 0.5);
+}
+.ar-skel { display: grid; gap: 10px; padding: 2px 0 14px; }
+:root[data-theme='dark'] .ar-modal .cd-section { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 26px -16px rgba(0, 0, 0, 0.7); }
+:root[data-theme='dark'] .ar-doc-box { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 22px 40px -20px rgba(0, 0, 0, 0.85); }
+
+@media (prefers-reduced-motion: no-preference) {
+    .ar-head { animation: ar-rise 380ms var(--dx-ease-out, ease-out) backwards; }
+    .ar-main > * { animation: ar-rise 460ms var(--dx-ease-out, ease-out) backwards; }
+    .ar-main > :nth-child(1) { animation-delay: 80ms; }
+    .ar-main > :nth-child(2) { animation-delay: 140ms; }
+    .ar-main > :nth-child(3) { animation-delay: 200ms; }
+    .ar-main > :nth-child(n+4) { animation-delay: 260ms; }
+    .ar-doc { animation: ar-slide 560ms 160ms var(--dx-ease-out, ease-out) backwards; }
+    .ar-foot { animation: ar-rise 420ms 220ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes ar-rise { from { opacity: 0; transform: translateY(12px); } }
+    @keyframes ar-slide { from { opacity: 0; transform: translateX(22px); } }
+
+    /* the PO budget bar fills in, then settles */
+    .ar-po-track i { animation: ar-fill 900ms 360ms var(--ch-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) backwards; transition: transform 600ms var(--ch-ease-out, ease-out); }
+    @keyframes ar-fill { from { transform: scaleX(0); } }
+
+    /* Approve: a sheen sweeps across it when it is hovered or focused */
+    .ar-modal .ar-approve { position: relative; overflow: hidden; transition: transform 140ms var(--dx-ease-out, ease-out), box-shadow 200ms ease-out, filter 160ms ease-out; }
+    .ar-modal .ar-approve::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 40%; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.34), transparent); transform: translateX(-140%) skewX(-18deg); pointer-events: none; }
+    .ar-modal .ar-approve:hover:not(:disabled)::before,
+    .ar-modal .ar-approve:focus-visible::before { animation: ar-sheen 720ms var(--dx-ease-out, ease-out) 1; }
+    .ar-modal .ar-approve:active:not(:disabled) { transform: translateY(1px); }
+    @keyframes ar-sheen { to { transform: translateX(340%) skewX(-18deg); } }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .ar-doc-box { transition: transform 260ms var(--dx-ease-out, ease-out), box-shadow 260ms ease-out; }
+    .ar-doc-box:hover { transform: translateY(-3px); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 3px 6px rgba(15, 23, 42, 0.12), 0 30px 50px -22px rgba(15, 23, 42, 0.55); }
+}

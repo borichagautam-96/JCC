@@ -1,0 +1,117 @@
+/* ============================================================================
+   Toasts — small, non-blocking notices (top right). See components/ToastHost.jsx.
+   Slide in with a spring, a countdown bar, pause on hover, collapse out. All motion sits under
+   prefers-reduced-motion: no-preference; the reduced version just appears and disappears.
+   ============================================================================ */
+
+.dx-toast-host {
+    position: fixed;
+    top: 78px;
+    right: 18px;
+    z-index: 100000;            /* above dialogs (99999): a toast can arrive while one is open */
+    width: min(380px, calc(100vw - 24px));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+}
+.dx-toast-host:empty { display: none; }
+
+.dx-toast {
+    --tc: var(--stat-blue, #2563eb);
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 12px 14px 14px;
+    overflow: hidden;
+    pointer-events: auto;
+    border-radius: 14px;
+    border: 1px solid var(--dx-glass-line, var(--border, #dbe3ee));
+    background: var(--dx-glass-fill-strong, var(--surface, #fff));
+    -webkit-backdrop-filter: var(--dx-glass-blur, blur(18px) saturate(165%));
+    backdrop-filter: var(--dx-glass-blur, blur(18px) saturate(165%));
+    box-shadow:
+        inset 0 1px 0 var(--dx-lit, rgba(255, 255, 255, 0.7)),
+        0 18px 38px -16px rgba(15, 23, 42, 0.4),
+        0 6px 12px -6px rgba(15, 23, 42, 0.16);
+    color: var(--text-body, #334155);
+}
+.dx-toast--success { --tc: var(--stat-emerald, #059669); }
+.dx-toast--error { --tc: var(--stat-red, #dc2626); }
+.dx-toast--warning { --tc: var(--stat-amber, #d97706); }
+.dx-toast--info { --tc: var(--stat-blue, #2563eb); }
+
+/* A coloured edge down the left, as the dialogs have along the top. */
+.dx-toast::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--tc);
+}
+.dx-toast-icon {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--tc);
+    background: color-mix(in srgb, var(--tc) 15%, transparent);
+}
+.dx-toast-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 1px; }
+.dx-toast-title { font-weight: 700; font-size: 0.9rem; color: var(--text-strong, #0f172a); line-height: 1.3; }
+.dx-toast-msg { font-size: 0.88rem; line-height: 1.45; overflow-wrap: anywhere; }
+.dx-toast-close {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted, #64748b);
+    cursor: pointer;
+}
+.dx-toast-close:hover { background: color-mix(in srgb, var(--text-muted, #64748b) 16%, transparent); color: var(--text-strong, #0f172a); }
+.dx-toast-close:focus-visible { outline: 2px solid var(--tc); outline-offset: 1px; }
+
+.dx-toast-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: var(--tc);
+    opacity: 0.55;
+    transform-origin: left center;
+    display: none;
+}
+
+@media (max-width: 560px) {
+    .dx-toast-host { top: 70px; right: 12px; left: 12px; width: auto; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .dx-toast { animation: dx-toast-in 420ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes dx-toast-in { from { opacity: 0; transform: translateX(34px) scale(0.96); } }
+    .dx-toast.is-leaving { animation: dx-toast-out 240ms ease-in forwards; }
+    @keyframes dx-toast-out {
+        to { opacity: 0; transform: translateX(34px); max-height: 0; margin-top: -10px; padding-top: 0; padding-bottom: 0; }
+    }
+    .dx-toast { max-height: 200px; }
+
+    .dx-toast-bar { display: block; animation: dx-toast-bar linear forwards; }
+    .dx-toast.is-paused .dx-toast-bar { animation-play-state: paused; }
+    @keyframes dx-toast-bar { to { transform: scaleX(0); } }
+
+    /* The success tick draws itself in. */
+    .dx-toast--success .dx-toast-icon path { stroke-dasharray: 30; animation: dx-toast-draw 520ms 140ms ease-out backwards; }
+    @keyframes dx-toast-draw { from { stroke-dashoffset: 30; } }
+    .dx-toast-close { transition: background-color 150ms ease-out, color 150ms ease-out; }
+}

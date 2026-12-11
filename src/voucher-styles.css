@@ -25,23 +25,65 @@
     font-size: 1rem;
 }
 
+/* Banners at the top of the claim form. Solid (not see-through) so the glass behind never washes
+   them out, with a coloured edge and an icon, and text that clears 4.5:1 in both themes. */
 .voucher-alert {
-    padding: 0.85rem 1rem;
-    border-radius: 0.75rem;
+    --va: #059669;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.9rem 1.1rem 0.9rem 0.9rem;
+    border-radius: 0.8rem;
     margin-bottom: 1rem;
     font-weight: 600;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    border: 1px solid color-mix(in srgb, var(--va) 55%, transparent);
+    border-left: 5px solid var(--va);
+    background: color-mix(in srgb, var(--va) 13%, #ffffff);
+    color: #053b2a;
+    box-shadow: 0 8px 20px -14px color-mix(in srgb, var(--va) 70%, transparent);
 }
-
-.voucher-alert-success {
-    background: rgba(16, 185, 129, 0.1);
-    border: 1px solid var(--success);
-    color: #166534;
+.voucher-alert::before {
+    content: '';
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background-color: var(--va);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 14px;
 }
-
+.voucher-alert-success::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
 .voucher-alert-danger {
-    background: rgba(239, 68, 68, 0.1);
-    border: 1px solid var(--danger);
-    color: #991b1b;
+    --va: #dc2626;
+    color: #6b1111;
+}
+.voucher-alert-danger::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6v7M12 17.5v.01'/%3E%3C/svg%3E");
+}
+:root[data-theme='dark'] .voucher-alert {
+    --va: #34d399;
+    background: color-mix(in srgb, var(--va) 16%, #1e293b);
+    color: #d1fae5;
+}
+:root[data-theme='dark'] .voucher-alert::before { filter: none; }
+:root[data-theme='dark'] .voucher-alert-success::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23052e1c' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+:root[data-theme='dark'] .voucher-alert-danger {
+    --va: #f87171;
+    color: #fee2e2;
+}
+:root[data-theme='dark'] .voucher-alert-danger::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23450a0a' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6v7M12 17.5v.01'/%3E%3C/svg%3E");
+}
+@media (prefers-reduced-motion: no-preference) {
+    .voucher-alert { animation: va-in 380ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes va-in { from { opacity: 0; transform: translateY(-8px); } }
 }
 
 .voucher-two-col {

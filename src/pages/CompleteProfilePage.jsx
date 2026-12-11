@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Mail, ShieldCheck, Sparkles, UserRound, MapPin } from 'lucide-react';
 import './CompleteProfilePage.css';
+import Select from '../components/Select';
 
 const parseResponseSafely = async (response) => {
     const raw = await response.text();
@@ -211,7 +212,7 @@ const CompleteProfilePage = () => {
                         <label htmlFor="complete-location">Location / Site</label>
                         <div className="complete-profile-input-wrap">
                             <MapPin size={18} className="complete-profile-input-icon" />
-                            <select
+                            <Select
                                 id="complete-location"
                                 value={locationId}
                                 onChange={(e) => setLocationId(e.target.value)}
@@ -221,7 +222,7 @@ const CompleteProfilePage = () => {
                                 {locations.map((l) => (
                                     <option key={l.id} value={l.id}>{l.name}</option>
                                 ))}
-                            </select>
+                            </Select>
                         </div>
 
                         <button type="submit" disabled={!canSubmit || submitting || saved} className={`complete-profile-submit${saved ? ' is-saved' : ''}`}>

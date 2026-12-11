@@ -1,0 +1,197 @@
+/* Small, shared motion rules. Everything here is transform / opacity / scale only and sits
+   behind prefers-reduced-motion. Nothing in this file changes how anything looks at rest. */
+
+/* ---------- Collapse (components/Collapse.jsx) ----------
+   Height is animated through the grid row (0fr → 1fr), so there is no measuring in JS. Once the
+   block has settled, the clip is released so focus rings and pop-overs are not cut off. */
+.dx-collapse { display: grid; grid-template-rows: 0fr; }
+.dx-collapse.is-open { grid-template-rows: 1fr; }
+.dx-collapse-inner { min-height: 0; overflow: hidden; }
+.dx-collapse.is-settled > .dx-collapse-inner { overflow: visible; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .dx-collapse {
+        opacity: 0;
+        transition: grid-template-rows 260ms var(--dx-ease-out, ease-out), opacity 200ms ease-out;
+    }
+    .dx-collapse.is-open { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .dx-collapse { opacity: 1; }
+}
+
+/* ---------- Table rows rise in, one after another ----------
+   Only the first twelve rows move, so a long table never animates hundreds of rows at once.
+   Tables that already stagger themselves (.dx-row) are left alone. */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-page tbody tr:not(.dx-row):nth-child(-n+12) {
+        animation: mo-row-in 340ms var(--dx-ease-out, ease-out) backwards;
+    }
+    .dx-page tbody tr:not(.dx-row):nth-child(2) { animation-delay: 30ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(3) { animation-delay: 60ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(4) { animation-delay: 90ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(5) { animation-delay: 120ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(6) { animation-delay: 150ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(7) { animation-delay: 180ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(8) { animation-delay: 210ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(9) { animation-delay: 240ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(10) { animation-delay: 270ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(11) { animation-delay: 300ms; }
+    .dx-page tbody tr:not(.dx-row):nth-child(12) { animation-delay: 330ms; }
+    @keyframes mo-row-in { from { opacity: 0; transform: translateY(6px); } }
+}
+
+/* ---------- Press feedback ----------
+   NEVER put this on a button whose ::after is stretched over a larger area (the hub cards' .hub-open):
+   `scale` makes the button the containing block of that overlay, so pressing it shrinks the overlay
+   out from under the pointer and the click is lost. Such buttons are listed in the exclusions below.
+   Every button that has no press style of its own gets a small, quick squeeze. It uses the
+   individual `scale` property, which composes with any transform an element already has, and it
+   is written with :where() so it has zero specificity: any rule that sets `scale` or `transition`
+   for a specific control simply wins. */
+@media (prefers-reduced-motion: no-preference) {
+    :where(button, [role="button"]) {
+        transition: scale 120ms var(--dx-ease-out, ease-out);
+    }
+    :where(button, [role="button"]):where(
+        :active:not(
+            :disabled, [aria-disabled="true"],
+            .btn, .pa-btn, .cq-btn, .lgd-btn, .md-item, .sb-item, .nav-glass-btn, .theme-switch,
+            .search-trigger, .dp-nav, .dp-foot-btn, .lowpo-chip, .needs-chip, .um-stat, .logout-btn,
+            .voucher-extract-btn, .complete-profile-submit, .jcc-login-submit, .jcc-login-eye-btn,
+            .lt-submit, .lg-mat, .lg-module-card, .dx-tilt, .sb-collapse,
+            .hub-open
+        )
+    ) {
+        scale: 0.97;
+    }
+}
+
+/* ---------- Validation feedback ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    /* A field that has just been marked invalid gives one short sideways nudge. */
+    .voucher-page .input-field.is-invalid,
+    .vm-modal .input-field.is-invalid { animation: mo-nudge 340ms ease-out; }
+    /* The red banner rises in (as before) and then nudges once. */
+    .voucher-alert-danger {
+        animation:
+            va-in 380ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards,
+            mo-nudge 360ms 240ms ease-out;
+    }
+    @keyframes mo-nudge {
+        20% { translate: -4px 0; }
+        45% { translate: 3px 0; }
+        70% { translate: -2px 0; }
+    }
+}
+
+/* ---------- Logistics tables: sticky header, and the Actions column stays in view ----------
+   .lgx-sticky      header stays on top while the table scrolls; the LAST column (actions) is pinned to
+                    the right edge so its buttons never scroll out of reach on a narrow screen.
+   .lgx-sticky-head the same, header only (for report tables whose last column is data). */
+.table-container.lgx-sticky,
+.table-container.lgx-sticky-head { max-height: min(70vh, 680px); overflow: auto; }
+.lgx-sticky thead th,
+.lgx-sticky-head thead th {
+    position: sticky; top: 0; z-index: 3;
+    background: var(--surface-2, #f8fafc);
+    box-shadow: inset 0 -1px 0 var(--border, #e2e8f0);
+}
+.lgx-sticky th:last-child,
+.lgx-sticky td:last-child {
+    position: sticky; right: 0; z-index: 2;
+    background: var(--surface, #fff);
+    box-shadow: -10px 0 10px -10px rgba(15, 23, 42, 0.28);
+}
+.lgx-sticky thead th:last-child { z-index: 4; background: var(--surface-2, #f8fafc); }
+.lgx-sticky tbody tr:hover td:last-child { background: var(--sh-row-hover, var(--surface-2, #f1f5f9)); }
+
+/* ---------- A figure that has just changed ----------
+   <FlashValue> adds .is-up / .is-down for a moment when its number goes up or down. */
+.dx-flashval { border-radius: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+    .dx-flashval.is-up { animation: mo-flash-up 1100ms ease-out; }
+    .dx-flashval.is-down { animation: mo-flash-down 1100ms ease-out; }
+    @keyframes mo-flash-up { 0% { background: color-mix(in srgb, var(--stat-emerald, #10b981) 38%, transparent); } 100% { background: transparent; } }
+    @keyframes mo-flash-down { 0% { background: color-mix(in srgb, var(--stat-red, #ef4444) 34%, transparent); } 100% { background: transparent; } }
+}
+
+/* ---------- A button that is working ----------
+   Add .is-loading to a button while its request runs: the label gives way to a spinner (the button keeps
+   its size, so nothing jumps) and it ignores clicks, which also stops a double submit. */
+.btn.is-loading { position: relative; pointer-events: none; color: transparent !important; text-shadow: none !important; }
+.btn.is-loading > * { opacity: 0; }
+.btn.is-loading::after {
+    content: ''; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.4); border-top-color: #fff;
+}
+.btn.is-loading:not(.btn-primary)::after { border-color: rgba(100, 116, 139, 0.35); border-top-color: var(--primary, #2563eb); }
+@media (prefers-reduced-motion: no-preference) {
+    .btn.is-loading::after { animation: mo-spin 700ms linear infinite; }
+    @keyframes mo-spin { to { transform: rotate(360deg); } }
+}
+@media (prefers-reduced-motion: reduce) {
+    .btn.is-loading::after { border-top-color: transparent; border-right-color: transparent; opacity: 0.7; }
+}
+
+/* ---------- Transfer progress ---------- */
+.lgx-steps { list-style: none; display: flex; margin: 0 0 var(--spacing-xl, 1.25rem); padding: 0; overflow-x: auto; }
+.lgx-step { flex: 1 1 0; min-width: 110px; position: relative; text-align: center; padding: 0 0.35rem; }
+.lgx-step::before { content: ''; position: absolute; top: 15px; left: -50%; width: 100%; height: 3px; background: var(--border, #e2e8f0); z-index: 0; }
+.lgx-step:first-child::before { display: none; }
+.lgx-step.is-done::before, .lgx-step.is-current::before { background: var(--stat-emerald, #10b981); }
+.lgx-step.is-current.is-partial::before { background: linear-gradient(90deg, var(--stat-emerald, #10b981), var(--border, #e2e8f0)); }
+.lgx-dot {
+    position: relative; z-index: 1; width: 32px; height: 32px; margin: 0 auto 0.35rem; border-radius: 50%;
+    display: grid; place-items: center; font-size: 0.85rem; font-weight: 700;
+    background: var(--surface, #fff); border: 2px solid var(--border, #cbd5e1); color: var(--text-muted);
+}
+.lgx-step.is-done .lgx-dot { background: var(--stat-emerald, #10b981); border-color: var(--stat-emerald, #10b981); color: #fff; }
+.lgx-step.is-current .lgx-dot { border-color: var(--primary, #2563eb); color: var(--primary, #2563eb); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary, #2563eb) 18%, transparent); }
+.lgx-step.is-bad .lgx-dot { background: var(--stat-red, #ef4444); border-color: var(--stat-red, #ef4444); color: #fff; }
+.lgx-step.is-bad::before { background: var(--stat-red, #ef4444); }
+.lgx-step .l { display: block; font-size: 0.82rem; font-weight: 600; color: var(--text-strong); }
+.lgx-step .s { display: block; font-size: 0.74rem; color: var(--text-muted); }
+.lgx-step:not(.is-done):not(.is-current):not(.is-bad) .l { color: var(--text-muted); font-weight: 500; }
+@media (prefers-reduced-motion: no-preference) {
+    .lgx-step.is-current .lgx-dot { animation: mo-step-pulse 2.2s ease-in-out infinite; }
+    @keyframes mo-step-pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--primary, #2563eb) 6%, transparent); } }
+}
+
+/* ---------- Layout skeletons (components/PageSkeleton.jsx, layout="…") ---------- */
+.dx-skel-hero { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; padding: 1.1rem 1.25rem; margin-bottom: var(--spacing-xl, 1.25rem);
+    border-radius: 16px; background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0); }
+.dx-skel-icon { width: 48px; height: 48px; border-radius: 14px; flex: none; }
+.dx-skel-hero-text { flex: 1 1 260px; min-width: 0; }
+.dx-skel-chips { display: flex; gap: 8px; margin-left: auto; }
+.dx-skel-chip { width: 74px; height: 50px; border-radius: 12px; }
+.dx-skel-search { height: 46px; border-radius: 12px; margin-bottom: var(--spacing-xl, 1.25rem); }
+.dx-skel-tabs { display: flex; gap: 8px; margin-bottom: 1rem; flex-wrap: wrap; }
+.dx-skel-steps { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; }
+.dx-skel-step { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 0.6rem; }
+.dx-skel-fields { display: grid; gap: 0.85rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.dx-skel-form { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.dx-skel-input { height: 44px; border-radius: 10px; }
+.dx-skel-hero + .dx-skel-card, .dx-skel-card + .dx-skel-card { margin-top: var(--spacing-xl, 1.25rem); }
+
+
+/* ---------- A table header that lifts as you scroll ----------
+   `.table-scroll` tables (the JCC dashboard and buyer PO tables) keep their header pinned. With a
+   scroll-driven animation the header gains a soft shadow over the first few pixels of scrolling,
+   so the rows visibly slide UNDER it. Pure CSS: no scroll listener, nothing for React to do, and
+   browsers without scroll timelines simply keep the flat header they have today. */
+@supports (animation-timeline: scroll()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .table-scroll thead th {
+            --mo-line: #e2e8f0;
+            animation: mo-head-lift linear both;
+            animation-timeline: scroll(nearest block);
+            animation-range: 0 40px;
+        }
+        [data-theme='dark'] .table-scroll thead th { --mo-line: var(--border, #334155); }
+        @keyframes mo-head-lift {
+            from { box-shadow: inset 0 -1px 0 var(--mo-line), 0 0 0 0 rgba(15, 23, 42, 0); }
+            to   { box-shadow: inset 0 -1px 0 var(--mo-line), 0 9px 12px -8px rgba(15, 23, 42, 0.38); }
+        }
+    }
+}

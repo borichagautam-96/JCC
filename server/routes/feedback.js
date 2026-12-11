@@ -1,10 +1,30 @@
 import express from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import multer from 'multer';
 import db from '../database.js';
 import { authenticateToken, authorizeRoles } from '../middleware/auth.js';
 import { env } from '../config/env.js';
-import { sendEmail } from '../utils/emailService.js';
+import { sendEmail, emailTemplates } from '../utils/emailService.js';
 
 const router = express.Router();
+
+// Screenshots attached to feedback. Stored OUTSIDE the publicly served uploads folder and only streamed
+// through an authenticated route to the person who sent it and to admins. The stored name starts with the
+// uploader's user id, so a submission can only ever reference a file that same person uploaded.
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FEEDBACK_FILES = path.join(__dirname, '../private/feedback');
+fs.mkdirSync(FEEDBACK_FILES, { recursive: true });
+const SHOT_TYPES = {
+    '.png': ['image/png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
+    '.jpg': ['image/jpeg', (b) => b[0] === 0xff && b[1] === 0xd8],
+    '.jpeg': ['image/jpeg', (b) => b[0] === 0xff && b[1] === 0xd8],
+    '.webp': ['image/webp', (b) => b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP'],
+};
+const shotUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+const SHOT_NAME = /^(\d+)-[0-9a-f-]{36}\.(png|jpe?g|webp)$/;
 
 const FEEDBACK_TYPES = new Set(['bug', 'feature_request', 'improvement', 'ui_ux', 'performance', 'other']);
 const FEEDBACK_STATUSES = new Set(['new', 'triaged', 'in_progress', 'resolved', 'closed']);
@@ -115,34 +135,6 @@ const getFeedbackNotificationRecipients = () => {
     `).all(...roles);
 };
 
-const feedbackSubmissionEmailTemplate = ({
-    recipientName,
-    submissionId,
-    submittedByName,
-    feedbackTypeLabel,
-    title,
-    modulePath,
-}) => {
-    const moduleLine = modulePath
-        ? `<p><strong>Module:</strong> ${modulePath}</p>`
-        : '';
-
-    return {
-        subject: `[Feedback] #${submissionId} ${feedbackTypeLabel} submitted`,
-        html: `
-            <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.55;">
-                <p>Dear <strong>${recipientName || 'Team'}</strong>,</p>
-                <p>A new feedback item has been submitted and is ready for triage.</p>
-                <p><strong>ID:</strong> #${submissionId}</p>
-                <p><strong>Submitted By:</strong> ${submittedByName}</p>
-                <p><strong>Type:</strong> ${feedbackTypeLabel}</p>
-                <p><strong>Title:</strong> ${title}</p>
-                ${moduleLine}
-            </div>
-        `,
-    };
-};
-
 const triggerFeedbackSubmissionNotifications = async ({
     submissionId,
     submittedByName,
@@ -179,7 +171,7 @@ const triggerFeedbackSubmissionNotifications = async ({
         await Promise.all(emailRecipients.map((recipient) => (
             sendEmail(
                 recipient.email,
-                feedbackSubmissionEmailTemplate,
+                emailTemplates.feedbackSubmitted,
                 [{
                     recipientName: recipient.name,
                     submissionId,
@@ -265,6 +257,25 @@ const buildFeedbackUpdateValues = (existing, body) => {
     };
 };
 
+router.post('/attachment', authenticateToken, (req, res) => {
+    shotUpload.single('file')(req, res, (err) => {
+        try {
+            if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'That image is larger than 5 MB' : 'Upload failed' });
+            if (!req.file) return res.status(400).json({ error: 'Choose an image' });
+            const ext = path.extname(req.file.originalname || '').toLowerCase();
+            const spec = SHOT_TYPES[ext];
+            if (!spec) return res.status(400).json({ error: 'Only PNG, JPG and WEBP images are accepted' });
+            if (!spec[1](req.file.buffer)) return res.status(400).json({ error: 'The file content does not match its type' });
+            const stored = `${req.user.id}-${crypto.randomUUID()}${ext}`;
+            fs.writeFileSync(path.join(FEEDBACK_FILES, stored), req.file.buffer);
+            return res.status(201).json({ attachmentPath: stored });
+        } catch (error) {
+            console.error('Error saving feedback attachment:', error);
+            return res.status(500).json({ error: 'Failed to save the image' });
+        }
+    });
+});
+
 router.post('/', authenticateToken, (req, res) => {
     try {
         const {
@@ -316,6 +327,15 @@ router.post('/', authenticateToken, (req, res) => {
 
         const contactAllowedInt = parseBooleanInt(contactAllowed, 0);
 
+        // A screenshot must be one this same user uploaded (name carries their id) and still on disk.
+        const attachment = toTrimmedString(attachmentPath);
+        if (attachment) {
+            const m = SHOT_NAME.exec(attachment);
+            if (!m || Number(m[1]) !== Number(req.user.id) || !fs.existsSync(path.join(FEEDBACK_FILES, attachment))) {
+                return res.status(400).json({ error: 'The attached image is not valid. Please attach it again.' });
+            }
+        }
+
         const result = db.prepare(`
             INSERT INTO feedback_submissions (
                 user_id,
@@ -345,7 +365,7 @@ router.post('/', authenticateToken, (req, res) => {
             toTrimmedString(stepsToReproduce),
             toTrimmedString(expectedResult),
             toTrimmedString(actualResult),
-            toTrimmedString(attachmentPath),
+            attachment,
             contactAllowedInt,
         );
 
@@ -384,6 +404,10 @@ router.get('/mine', authenticateToken, (req, res) => {
                 title,
                 description,
                 module_path,
+                steps_to_reproduce,
+                expected_result,
+                actual_result,
+                CASE WHEN COALESCE(attachment_path, '') != '' THEN 1 ELSE 0 END AS has_attachment,
                 status,
                 priority,
                 admin_note,
@@ -400,6 +424,27 @@ router.get('/mine', authenticateToken, (req, res) => {
     } catch (error) {
         console.error('Error fetching user feedback:', error);
         return res.status(500).json({ error: 'Failed to fetch feedback' });
+    }
+});
+
+// The screenshot of one submission: its sender, or an admin.
+router.get('/:id/attachment', authenticateToken, (req, res) => {
+    try {
+        const row = db.prepare('SELECT user_id, attachment_path FROM feedback_submissions WHERE id = ?').get(parseOptionalInt(req.params.id));
+        const isAdmin = String(req.user?.role || '').toLowerCase() === 'admin';
+        if (!row || !row.attachment_path || (!isAdmin && Number(row.user_id) !== Number(req.user.id))) {
+            return res.status(404).json({ error: 'No attachment found' });
+        }
+        const name = path.basename(String(row.attachment_path));
+        const file = path.join(FEEDBACK_FILES, name);
+        if (!SHOT_NAME.test(name) || !fs.existsSync(file)) return res.status(404).json({ error: 'No attachment found' });
+        res.setHeader('Content-Type', SHOT_TYPES[path.extname(name).toLowerCase()][0]);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        return res.sendFile(file);
+    } catch (error) {
+        console.error('Error reading feedback attachment:', error);
+        return res.status(500).json({ error: 'Failed to open the attachment' });
     }
 });
 

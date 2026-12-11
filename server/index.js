@@ -18,12 +18,14 @@ import letterRoutes from './routes/letters.js';
 import purchaseOrderRoutes from './routes/purchaseOrders.js';
 import vendorRoutes from './routes/vendors.js';
 import assetRoutes from './routes/assets.js';
+import logisticsRoutes, { startLogisticsJobs } from './routes/logistics.js';
 import feedbackRoutes from './routes/feedback.js';
 import { startReturnReminderScheduler } from './services/returnReminderService.js';
 import { startJccApprovalReminderScheduler } from './services/jccApprovalReminderService.js';
 import { startActivityLogRetentionScheduler } from './services/activityLogRetentionService.js';
 import { env, validateStartupEnv } from './config/env.js';
 import { apiLimiter } from './middleware/rateLimit.js';
+import { trustProxyHops } from './config/proxy.js';
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +40,9 @@ const startupWarnings = validateStartupEnv();
 startupWarnings.forEach((warning) => {
     console.warn(`[ENV WARNING] ${warning}`);
 });
+
+// Behind nginx, trust exactly its X-Forwarded-For so rate limits see the real client address.
+app.set('trust proxy', trustProxyHops());
 
 // Middleware
 app.use(cors());
@@ -83,6 +88,13 @@ if (env.printingEnabled) {
     app.use('/api/rates', rateRoutes);
     // Mounted at the API root: it owns both /api/annexures and /api/jobs/:id/cost.
     app.use('/api', annexureRoutes);
+}
+// Logistics: never mounted unless ENABLE_LOGISTICS is on, so the URLs 404 rather than
+// answer for a module that is not in service.
+if (env.logisticsEnabled) {
+    app.use('/api/logistics', logisticsRoutes);
+    // Sends queued email / Teams notifications and flags overdue deliveries.
+    startLogisticsJobs();
 }
 app.use('/api/locations', locationRoutes);
 app.use('/api/dashboard', dashboardRoutes);

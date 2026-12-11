@@ -1,10 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 
-// Global search: type a JCC number, vendor, or invoice number and jump to it.
-// Lives in the app header so it is available on every authenticated page.
+// Global search: a glass trigger in the navbar (with a "Ctrl K" key cap) that opens a centred
+// search dialog. Type a JCC number, vendor or invoice number and jump to it.
+//
+// The dialog is rendered through a portal on purpose. The navbar uses backdrop-filter, which
+// makes it the containing block for any `position: fixed` descendant — a fixed dialog left
+// inside it would be positioned (and clipped) relative to the bar, not the screen.
 const statusLabel = (s) => {
     const map = {
         pending_approval_1: 'Pending L1',
@@ -16,40 +21,53 @@ const statusLabel = (s) => {
     return map[s] || s || '';
 };
 
+const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
+
 const GlobalSearch = () => {
     const { getToken } = useAuth();
     const navigate = useNavigate();
+    const [open, setOpen] = useState(false);
     const [q, setQ] = useState('');
     const [results, setResults] = useState([]);
-    const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
-    const [hover, setHover] = useState(false);
-    const [focused, setFocused] = useState(false);
+    const [active, setActive] = useState(0);
+    const inputRef = useRef(null);
+    const triggerRef = useRef(null);
     const debounceRef = useRef(null);
-    const boxRef = useRef(null);
 
-    // Expanded whenever the field is hovered, focused, or holds a query.
-    const hasText = q.length > 0;
-    const boxClass = `global-search-box${focused ? ' is-focus' : hover ? ' is-hover' : hasText ? ' has-text' : ''}`;
-    const placeholder = (hover || focused)
-        ? 'Search invoices, PO, Vendor, Claims…'
-        : 'Search';
+    const close = useCallback(() => {
+        setOpen(false);
+        setQ('');
+        setResults([]);
+        setActive(0);
+        // Hand focus back to the trigger so keyboard users land where they started.
+        window.requestAnimationFrame(() => triggerRef.current?.focus());
+    }, []);
+
+    // Ctrl/Cmd + K toggles the dialog from anywhere — including from inside a text field,
+    // which is what people expect of a command palette.
+    useEffect(() => {
+        const onKey = (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                setOpen((wasOpen) => !wasOpen);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
 
     useEffect(() => {
-        const onClickOutside = (e) => {
-            if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
-        };
-        document.addEventListener('mousedown', onClickOutside);
-        return () => document.removeEventListener('mousedown', onClickOutside);
-    }, []);
+        if (open) window.requestAnimationFrame(() => inputRef.current?.focus());
+    }, [open]);
 
     useEffect(() => {
         if (debounceRef.current) clearTimeout(debounceRef.current);
         const term = q.trim();
-        if (term.length < 2) {
+        if (!open || term.length < 2) {
             setResults([]);
             setLoading(false);
-            return;
+            return undefined;
         }
         setLoading(true);
         debounceRef.current = setTimeout(async () => {
@@ -60,7 +78,7 @@ const GlobalSearch = () => {
                 if (res.ok) {
                     const data = await res.json();
                     setResults(Array.isArray(data.results) ? data.results : []);
-                    setOpen(true);
+                    setActive(0);
                 }
             } catch (err) {
                 console.warn('Global search failed:', err);
@@ -70,59 +88,99 @@ const GlobalSearch = () => {
         }, 300);
         return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [q]);
+    }, [q, open]);
 
     const goTo = (r) => {
+        navigate(`/voucher-history?q=${encodeURIComponent(r.jccNumber || r.invoiceNumber || '')}`);
         setOpen(false);
         setQ('');
         setResults([]);
-        navigate(`/voucher-history?q=${encodeURIComponent(r.jccNumber || r.invoiceNumber || '')}`);
     };
 
-    return (
-        <div
-            ref={boxRef}
-            className="global-search"
-            onMouseEnter={() => setHover(true)}
-            onMouseLeave={() => setHover(false)}
-        >
-            <div className={boxClass}>
-                <Search size={15} className="global-search-icon" color={hover || focused ? '#3b82f6' : '#94A3B8'} />
-                <input
-                    className="global-search-input"
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    onFocus={() => { setFocused(true); if (results.length) setOpen(true); }}
-                    onBlur={() => setFocused(false)}
-                    placeholder={placeholder}
-                />
-            </div>
+    const onInputKeyDown = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+        if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => Math.min(i + 1, Math.max(results.length - 1, 0))); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+        if (e.key === 'Enter' && results[active]) { e.preventDefault(); goTo(results[active]); }
+    };
 
-            {open && (q.trim().length >= 2) && (
-                <div style={{ position: 'absolute', top: '42px', right: 0, width: '340px', maxHeight: '360px', overflowY: 'auto', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', boxShadow: '0 10px 30px rgba(0,0,0,0.12)', zIndex: 50 }}>
-                    {loading && <div style={{ padding: '12px', fontSize: '0.85rem', color: 'var(--text-faint)' }}>Searching…</div>}
-                    {!loading && results.length === 0 && (
-                        <div style={{ padding: '12px', fontSize: '0.85rem', color: 'var(--text-faint)' }}>No matches found.</div>
-                    )}
-                    {!loading && results.map((r) => (
-                        <button
-                            key={r.id}
-                            onClick={() => goTo(r)}
-                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px', border: 'none', borderBottom: '1px solid var(--surface-3)', background: 'var(--surface)', cursor: 'pointer' }}
-                        >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                                <strong style={{ color: '#0066CC', fontSize: '0.85rem' }}>{r.jccNumber}</strong>
-                                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{statusLabel(r.status)}</span>
-                            </div>
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-body)' }}>{r.supplier || '—'}</div>
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-faint)' }}>
-                                Inv: {r.invoiceNumber || '—'} · ₹{Number.parseFloat(r.basicAmount || 0).toLocaleString()}
-                            </div>
-                        </button>
-                    ))}
-                </div>
+    const term = q.trim();
+    const hint = term.length < 2
+        ? 'Type at least two characters — a JCC number, vendor, PO or invoice number.'
+        : loading ? 'Searching…' : results.length === 0 ? 'No matches found.' : '';
+
+    return (
+        <>
+            <button
+                ref={triggerRef}
+                type="button"
+                className="nav-glass-btn search-trigger"
+                onClick={() => setOpen(true)}
+                aria-label="Search"
+                aria-haspopup="dialog"
+            >
+                <span className="search-trigger-label">
+                    <Search size={16} aria-hidden="true" />
+                    <span className="search-trigger-text">Search</span>
+                </span>
+                <kbd className="search-keycap" aria-hidden="true">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
+            </button>
+
+            {open && createPortal(
+                <div
+                    className="search-overlay"
+                    onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
+                >
+                    <div className="search-dialog" role="dialog" aria-modal="true" aria-label="Search">
+                        <div className="search-input-row">
+                            <Search size={18} aria-hidden="true" />
+                            <input
+                                ref={inputRef}
+                                className="search-input"
+                                value={q}
+                                onChange={(e) => setQ(e.target.value)}
+                                onKeyDown={onInputKeyDown}
+                                placeholder="Search invoices, PO, vendor, claims…"
+                                aria-label="Search invoices, PO, vendor, claims"
+                                autoComplete="off"
+                            />
+                            <kbd className="search-keycap" aria-hidden="true">Esc</kbd>
+                        </div>
+
+                        <div className="search-results" role="listbox" aria-label="Results">
+                            {hint && <div className="search-hint">{hint}</div>}
+                            {!loading && results.map((r, i) => (
+                                <button
+                                    key={r.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={i === active}
+                                    className={`search-result${i === active ? ' is-active' : ''}`}
+                                    onMouseEnter={() => setActive(i)}
+                                    onClick={() => goTo(r)}
+                                >
+                                    <div className="search-result-top">
+                                        <span className="search-result-ref">{r.jccNumber}</span>
+                                        <span className="search-result-status">{statusLabel(r.status)}</span>
+                                    </div>
+                                    <div className="search-result-name">{r.supplier || '—'}</div>
+                                    <div className="search-result-meta">
+                                        Inv: {r.invoiceNumber || '—'} · ₹{Number.parseFloat(r.basicAmount || 0).toLocaleString()}
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="search-foot">
+                            <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+                            <span><kbd>↵</kbd> open</span>
+                            <span><kbd>Esc</kbd> close</span>
+                        </div>
+                    </div>
+                </div>,
+                document.body,
             )}
-        </div>
+        </>
     );
 };
 

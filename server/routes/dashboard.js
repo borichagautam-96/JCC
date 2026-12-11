@@ -1,8 +1,66 @@
 import express from 'express';
 import db from '../database.js';
-import { authenticateToken } from '../middleware/auth.js';
+import { authenticateToken, authorizeRoles } from '../middleware/auth.js';
+import { buildPoBreakdown } from '../utils/poBreakdown.js';
+import { buildTrend, buildAging } from '../utils/dashboardTrend.js';
 
 const router = express.Router();
+
+// What happened lately, read from the claims themselves (nothing is stored twice). Each claim
+// can contribute several events: it was submitted, each approver decided, info was asked for, it
+// was recalled. Scoped like the rest of the summary (a normal user sees their own claims; the
+// oversight roles see everyone's), and drafts are never shown: they are private to their owner.
+const ACTIVITY_LIMIT = 8;
+const buildRecentActivity = (vAnd, vArg) => {
+  const rows = db.prepare(`
+    SELECT v.id, v.jcc_number, v.supplier, v.status, v.created_at,
+           CAST(COALESCE(NULLIF(v.gross_amount, ''), v.basic_amount) AS REAL) AS amount,
+           u.name AS owner_name,
+           v.approver1_name, v.approver1_status, v.approver1_date,
+           v.approver2_name, v.approver2_status, v.approver2_date,
+           v.info_request_by, v.info_request_at, v.recalled_at
+    FROM voucher_requests v
+    LEFT JOIN users u ON u.id = v.user_id
+    WHERE v.status != 'draft'${vAnd.replace('user_id', 'v.user_id')}
+    ORDER BY MAX(
+      v.created_at,
+      COALESCE(v.approver1_date, ''),
+      COALESCE(v.approver2_date, ''),
+      COALESCE(v.info_request_at, ''),
+      COALESCE(v.recalled_at, '')
+    ) DESC
+    LIMIT 40
+  `).all(...vArg);
+
+  const events = [];
+  const push = (v, type, who, at) => {
+    if (!at) return;
+    events.push({
+      key: `${v.id}-${type}`,
+      type,
+      who: who || '—',
+      at,
+      voucherId: v.id,
+      jccNumber: v.jcc_number || null,
+      vendor: v.supplier || null,
+      amount: Number.isFinite(v.amount) ? v.amount : null,
+    });
+  };
+  rows.forEach((v) => {
+    push(v, 'submitted', v.owner_name, v.created_at);
+    [[v.approver1_status, v.approver1_name, v.approver1_date], [v.approver2_status, v.approver2_name, v.approver2_date]]
+      .forEach(([status, name, at]) => {
+        if (status === 'approved') push(v, 'approved', name, at);
+        else if (status === 'rejected') push(v, 'rejected', name, at);
+      });
+    push(v, 'info', v.info_request_by, v.info_request_at);
+    push(v, 'recalled', v.owner_name, v.recalled_at);
+  });
+  // Dates are stored as "YYYY-MM-DD HH:MM:SS" or ISO; both sort correctly as text once the
+  // separator is normalised.
+  const norm = (d) => String(d).replace('T', ' ');
+  return events.sort((a, b) => (norm(b.at) > norm(a.at) ? 1 : norm(b.at) < norm(a.at) ? -1 : 0)).slice(0, ACTIVITY_LIMIT);
+};
 
 // Get dashboard summary
 router.get('/summary', authenticateToken, (req, res) => {
@@ -98,11 +156,21 @@ router.get('/summary', authenticateToken, (req, res) => {
     // Combine both
     const vendorDues = [...invoiceDues, ...voucherDues];
 
+    // For the tiles: a few weeks of claims as a sparkline each, and how long pending claims have waited.
+    const claimRows = db.prepare(`
+      SELECT status, created_at, approver1_date, approver2_date, gross_amount, basic_amount
+      FROM voucher_requests
+      WHERE status != 'draft'${vAnd}
+    `).all(...vArg);
+
     res.json({
       totalDues: totalDues,
       pendingInvoices: pendingInvoicesCount.count + pendingVouchersCount.count,
       approvedInvoices: approvedInvoicesCount.count + approvedVouchersCount.count,
       vendorDues,
+      recentActivity: buildRecentActivity(vAnd, vArg),
+      trend: buildTrend(claimRows),
+      aging: buildAging(claimRows),
     });
   } catch (error) {
     console.error('Dashboard error:', error);
@@ -156,6 +224,31 @@ router.get('/po-budget', authenticateToken, (req, res) => {
   }
 });
 
+// What a PO's budget has gone on, for the donut in the PO detail. It lists claims, so it is limited
+// to the roles that can open the Purchase Orders page.
+router.get('/po-budget/:poNumber/breakdown', authenticateToken, authorizeRoles('admin', 'manager', 'coordinator'), (req, res) => {
+  try {
+    const po = db.prepare(`
+      SELECT po_number, vendor_name, CAST(total_budget AS REAL) as totalAmount
+      FROM purchase_orders
+      WHERE po_number = ?
+      LIMIT 1
+    `).get(req.params.poNumber);
+    if (!po) return res.json({ found: false });
+
+    const rows = db.prepare(`
+      SELECT id, jcc_number, supplier, status, gross_amount, basic_amount
+      FROM voucher_requests
+      WHERE po_number = ? AND status != 'rejected'
+    `).all(po.po_number);
+
+    res.json({ found: true, poNumber: po.po_number, vendorName: po.vendor_name, ...buildPoBreakdown(po.totalAmount, rows) });
+  } catch (error) {
+    console.error('PO breakdown error:', error);
+    res.status(500).json({ error: 'Failed to fetch the PO breakdown' });
+  }
+});
+
 // Get budget status for a single PO number (used by claim form for real-time warning)
 // Optional query param: ?claimAmount=<number> — if provided, also checks whether
 // existing_used + new_claim would exceed the budget (wouldExceed flag).
@@ -163,11 +256,14 @@ router.get('/po-budget/:poNumber', authenticateToken, (req, res) => {
   try {
     const { poNumber } = req.params;
     const claimAmount = parseFloat(req.query.claimAmount) || 0;
+    // A claim being edited and sent again: leave its old amount out, or it is counted twice.
+    const excludeClaim = Number.parseInt(req.query.excludeClaim, 10) || 0;
 
+    // Any casing, as resubmit accepts it: the number may be typed by hand there.
     const po = db.prepare(`
       SELECT po_number, vendor_name, CAST(total_budget AS REAL) as totalAmount
       FROM purchase_orders
-      WHERE po_number = ? AND status != 'closed'
+      WHERE UPPER(TRIM(po_number)) = UPPER(TRIM(?)) AND status != 'closed'
       LIMIT 1
     `).get(poNumber);
 
@@ -182,8 +278,8 @@ router.get('/po-budget/:poNumber', authenticateToken, (req, res) => {
       SELECT COALESCE(SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)), 0) as usedAmount,
              COUNT(*) as claimCount
       FROM voucher_requests
-      WHERE po_number = ? AND status != 'rejected'
-    `).get(poNumber);
+      WHERE po_number = ? AND status != 'rejected' AND id != ?
+    `).get(po.po_number, excludeClaim);
 
     const usedAmount = used?.usedAmount || 0;
     const totalAmount = po.totalAmount || 0;

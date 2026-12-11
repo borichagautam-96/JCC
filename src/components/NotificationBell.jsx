@@ -1,58 +1,105 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
+import { Bell, ClipboardCheck, X } from 'lucide-react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { formatDateTime } from '../utils/datetime';
+import { approvalRequests } from '../utils/approvalNotice';
 
+const NOTE_COLOURS = {
+    success: '#10B981',
+    error: '#EF4444',
+    warning: '#F59E0B',
+    info: '#3B82F6',
+};
+const colourOf = (type) => NOTE_COLOURS[type] || NOTE_COLOURS.info;
+
+const APPROVER_ROLES = ['manager', 'admin', 'final_approver'];   // who can open /coordinator
+const PEEK_MS = 7000;
+
+// Glass bell with a red count badge and a dropdown.
+//
+// When a notification ARRIVES (one newer than anything seen so far) the bell swings and the count
+// pops. For an approval request it swings harder, rings ripple off it, and a small card peeks out
+// underneath with what is waiting and a way straight to it. Nothing animates for what was already
+// there when the page loaded, and an arrival while the tab is in the background is played when the
+// person comes back to it.
 const NotificationBell = () => {
     const [notifications, setNotifications] = useState([]);
     const [showDropdown, setShowDropdown] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
-    const [ringing, setRinging] = useState(false);
-    const { getToken } = useAuth();
-    const dropdownRef = useRef(null);
-    const prevUnreadRef = useRef(0);
-    const ringTimerRef = useRef(null);
+    const [swing, setSwing] = useState(null);            // null | 'note' | 'approval'
+    const [ringKey, setRingKey] = useState(0);           // bumps on every arrival, so the motion replays
+    const [peek, setPeek] = useState(null);              // { note, more } for a new approval request
+    const [peekHeld, setPeekHeld] = useState(false);     // pointer or focus is on the card
+    const [announcement, setAnnouncement] = useState('');
+    const { getToken, user } = useAuth();
+    const navigate = useNavigate();
+    const wrapRef = useRef(null);
+    const buttonRef = useRef(null);
+    const popRef = useRef(null);
+    const [popPos, setPopPos] = useState(null);
+    const baselineRef = useRef(null);                    // highest notification id seen so far
+    const heldBackRef = useRef([]);                      // arrivals while the tab was hidden
+    const swingTimerRef = useRef(null);
+    const roleRef = useRef(user?.role);                  // read by the poller, which is set up once
+    roleRef.current = user?.role;
 
-    // Ring the bell whenever the unread count rises (a new notification landed,
-    // or unread already exists on first load). Never rings on a steady/dropping count.
-    useEffect(() => {
-        if (unreadCount > prevUnreadRef.current) {
-            setRinging(true);
-            if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
-            ringTimerRef.current = setTimeout(() => setRinging(false), 1050);
+    const ring = useCallback((fresh) => {
+        if (!fresh.length) return;
+        if (document.hidden) { heldBackRef.current = [...fresh, ...heldBackRef.current]; return; }
+        const asks = approvalRequests(fresh, roleRef.current);
+        setSwing(asks.length ? 'approval' : 'note');
+        setRingKey((k) => k + 1);
+        clearTimeout(swingTimerRef.current);
+        swingTimerRef.current = setTimeout(() => setSwing(null), 1800);
+        if (asks.length) {
+            setPeekHeld(false);
+            setPeek({ note: asks[0], more: asks.length - 1 });
+            setAnnouncement(asks.length === 1 ? `New approval request: ${asks[0].message}` : `${asks.length} new approval requests`);
+        } else {
+            setAnnouncement(`New notification: ${fresh[0].title}`);
         }
-        prevUnreadRef.current = unreadCount;
-        return () => { if (ringTimerRef.current) clearTimeout(ringTimerRef.current); };
-    }, [unreadCount]);
-
-    useEffect(() => {
-        fetchNotifications();
-        const interval = setInterval(fetchNotifications, 10000); // Poll every 10 seconds
-        return () => clearInterval(interval);
     }, []);
 
     useEffect(() => {
-        const handleClickOutside = (event) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-                setShowDropdown(false);
-            }
+        const onVisible = () => {
+            if (document.hidden || !heldBackRef.current.length) return;
+            const waiting = heldBackRef.current;
+            heldBackRef.current = [];
+            ring(waiting);
         };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => { document.removeEventListener('visibilitychange', onVisible); clearTimeout(swingTimerRef.current); };
+    }, [ring]);
 
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, []);
+    useEffect(() => {
+        if (!peek || peekHeld) return undefined;
+        const timer = setTimeout(() => setPeek(null), PEEK_MS);
+        return () => clearTimeout(timer);
+    }, [peek, peekHeld]);
+
+    const headers = () => ({
+        Authorization: `Bearer ${getToken()}`,
+        'X-Device-ID': getDeviceId(),
+    });
 
     const fetchNotifications = async () => {
         try {
-            const response = await fetch('/api/jcc/notifications', {
-                headers: {
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId(),
-                },
-            });
+            const response = await fetch('/api/jcc/notifications', { headers: headers() });
             const data = await response.json();
             if (Array.isArray(data)) {
                 setNotifications(data);
-                setUnreadCount(data.filter(n => n.read === 0).length);
+                setUnreadCount(data.filter((n) => n.read === 0).length);
+                // Anything with a higher id than we have seen is new. The first load only sets the mark.
+                const top = data.reduce((max, n) => Math.max(max, Number(n.id) || 0), 0);
+                if (baselineRef.current === null) {
+                    baselineRef.current = top;
+                } else {
+                    const fresh = data.filter((n) => Number(n.id) > baselineRef.current && !n.read);
+                    baselineRef.current = Math.max(baselineRef.current, top);
+                    ring(fresh);
+                }
             } else {
                 console.warn('Expected array for notifications, got:', data);
                 setNotifications([]);
@@ -63,15 +110,44 @@ const NotificationBell = () => {
         }
     };
 
+    useEffect(() => {
+        fetchNotifications();
+        const interval = setInterval(fetchNotifications, 10000); // Poll every 10 seconds
+        return () => clearInterval(interval);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // The panel lives in a portal (see .nav-pop in shell.css), so it is positioned from the
+    // bell's own rectangle and re-placed if the window is resized while it is open.
+    const placePanel = useCallback(() => {
+        const r = buttonRef.current?.getBoundingClientRect();
+        if (r) setPopPos({ top: r.bottom + 12, right: Math.max(12, window.innerWidth - r.right) });
+    }, []);
+    useLayoutEffect(() => { if (showDropdown || peek) placePanel(); }, [showDropdown, peek, placePanel]);
+    useEffect(() => {
+        if (!showDropdown && !peek) return undefined;
+        window.addEventListener('resize', placePanel);
+        return () => window.removeEventListener('resize', placePanel);
+    }, [showDropdown, peek, placePanel]);
+    useEffect(() => { if (showDropdown) setPeek(null); }, [showDropdown]);
+
+    useEffect(() => {
+        const onDown = (event) => {
+            const inside = (el) => el && el.contains(event.target);
+            if (!inside(wrapRef.current) && !inside(popRef.current)) setShowDropdown(false);
+        };
+        const onKey = (event) => { if (event.key === 'Escape') setShowDropdown(false); };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, []);
+
     const markAsRead = async (notificationId) => {
         try {
-            await fetch(`/api/jcc/notifications/${notificationId}/read`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId(),
-                },
-            });
+            await fetch(`/api/jcc/notifications/${notificationId}/read`, { method: 'POST', headers: headers() });
             fetchNotifications();
         } catch (error) {
             console.error('Error marking notification as read:', error);
@@ -80,218 +156,126 @@ const NotificationBell = () => {
 
     const markAllAsRead = async () => {
         try {
-            await fetch('/api/jcc/notifications/read-all', {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId(),
-                },
-            });
+            await fetch('/api/jcc/notifications/read-all', { method: 'POST', headers: headers() });
             fetchNotifications();
         } catch (error) {
             console.error('Error marking all as read:', error);
         }
     };
 
-    const getNotificationColor = (type) => {
-        switch (type) {
-            case 'success': return '#10B981';
-            case 'error': return '#EF4444';
-            case 'warning': return '#F59E0B';
-            default: return '#0066CC';
-        }
-    };
-
     return (
-        <div style={{ position: 'relative' }} ref={dropdownRef}>
+        <div className="nav-bell-wrap" ref={wrapRef}>
             <button
-                onClick={() => setShowDropdown(!showDropdown)}
-                className={`bell-btn${ringing ? ' is-ringing' : ''}`}
-                style={{
-                    position: 'relative',
-                    background: 'transparent',
-                    border: 'none',
-                    cursor: 'pointer',
-                    padding: '8px',
-                }}
-                aria-label="Notifications"
+                ref={buttonRef}
+                type="button"
+                onClick={() => setShowDropdown((v) => !v)}
+                className={`nav-glass-btn nav-bell${swing ? ' is-swing' : ''}${swing === 'approval' ? ' is-urgent' : ''}`}
+                aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+                aria-haspopup="true"
+                aria-expanded={showDropdown}
             >
-                <span className="bell-icon-wrap">
-                    <span className="bell-glow" aria-hidden="true"></span>
-                    {/* Ringing sound lines (fade in/out only while swinging) */}
-                    <svg className="bell-ring-line bell-ring-left" width="7" height="14" viewBox="0 0 7 14" fill="none" stroke="currentColor" aria-hidden="true">
-                        <path d="M5 2 C 1.5 5, 1.5 9, 5 12" strokeWidth="1.6" strokeLinecap="round" />
-                    </svg>
-                    <svg className="bell-ring-line bell-ring-right" width="7" height="14" viewBox="0 0 7 14" fill="none" stroke="currentColor" aria-hidden="true">
-                        <path d="M2 2 C 5.5 5, 5.5 9, 2 12" strokeWidth="1.6" strokeLinecap="round" />
-                    </svg>
-                    {/* Bell Icon */}
-                    <svg className="bell-icon" width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                    </svg>
-                </span>
-
-                {/* Unread Badge */}
+                <Bell key={ringKey} size={18} className="nav-bell-icon" aria-hidden="true" />
                 {unreadCount > 0 && (
-                    <span style={{
-                        position: 'absolute',
-                        top: '4px',
-                        right: '4px',
-                        background: '#EF4444',
-                        color: 'white',
-                        borderRadius: '50%',
-                        width: '18px',
-                        height: '18px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '11px',
-                        fontWeight: 'bold'
-                    }}>
-                        {unreadCount > 9 ? '9+' : unreadCount}
+                    <span key={`${ringKey}-${unreadCount}`} className={`nav-badge${ringKey > 0 ? ' is-bump' : ''}`} aria-hidden="true">
+                        <span className="nav-badge-num">{unreadCount > 9 ? '9+' : unreadCount}</span>
                     </span>
                 )}
             </button>
+            {swing === 'approval' && (
+                <span key={`ripple-${ringKey}`} aria-hidden="true">
+                    <i className="nav-bell-ripple" />
+                    <i className="nav-bell-ripple" />
+                </span>
+            )}
+            <span className="dx-sr-only" role="status">{announcement}</span>
 
-            {/* Dropdown */}
-            {showDropdown && (
-                <div className="bell-dropdown" style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 10px)',
-                    right: 0,
-                    width: '380px',
-                    maxHeight: '500px',
-                    background: 'rgba(255, 255, 255, 0.95)',
-                    backdropFilter: 'blur(12px)',
-                    borderRadius: '16px',
-                    boxShadow: '0 10px 40px -10px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255,255,255,0.5) inset',
-                    overflow: 'hidden',
-                    zIndex: 1000,
-                    border: '1px solid rgba(226, 232, 240, 0.8)'
-                }}>
-                    {/* Header */}
-                    <div className="bell-dropdown-header" style={{
-                        padding: '16px 20px',
-                        borderBottom: '1px solid rgba(0,0,0,0.05)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        background: 'rgba(248, 250, 252, 0.5)'
-                    }}>
-                        <h3 className="bell-dropdown-title" style={{ margin: 0, fontSize: '16px', fontWeight: '700', color: 'var(--text-strong)' }}>Notifications</h3>
+            {peek && !showDropdown && popPos && createPortal(
+                <div
+                    key={peek.note.id}
+                    className="nav-peek"
+                    style={{ top: popPos.top, right: popPos.right }}
+                    onMouseEnter={() => setPeekHeld(true)}
+                    onMouseLeave={() => setPeekHeld(false)}
+                    onFocus={() => setPeekHeld(true)}
+                    onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setPeekHeld(false); }}
+                >
+                    <span className="nav-peek-icon" aria-hidden="true"><ClipboardCheck size={19} /></span>
+                    <div className="nav-peek-body">
+                        <p className="nav-peek-kicker">{peek.more ? `${peek.more + 1} new approval requests` : 'New approval request'}</p>
+                        <p className="nav-peek-title">{peek.note.title}</p>
+                        <p className="nav-peek-text">{peek.note.message}</p>
+                        <div className="nav-peek-actions">
+                            {APPROVER_ROLES.includes(user?.role) && (
+                                <button type="button" className="nav-peek-go" onClick={() => { setPeek(null); navigate('/coordinator'); }}>Open approvals</button>
+                            )}
+                            <button type="button" className="nav-peek-all" onClick={() => setShowDropdown(true)}>See all</button>
+                        </div>
+                    </div>
+                    <button type="button" className="nav-peek-x" onClick={() => setPeek(null)} aria-label="Dismiss"><X size={15} aria-hidden="true" /></button>
+                    {/* Time left; it starts over once the pointer leaves, like the timer itself. */}
+                    {!peekHeld && <span className="nav-peek-timer" aria-hidden="true"><i style={{ animationDuration: `${PEEK_MS}ms` }} /></span>}
+                </div>,
+                document.body,
+            )}
+
+            {showDropdown && popPos && createPortal(
+                <div
+                    ref={popRef}
+                    className="nav-pop"
+                    role="region"
+                    aria-label="Notifications"
+                    style={{ top: popPos.top, right: popPos.right }}
+                >
+                    <div className="nav-pop-head">
+                        <h3 className="nav-pop-title">Notifications</h3>
                         {unreadCount > 0 && (
-                            <button
-                                onClick={markAllAsRead}
-                                style={{
-                                    background: 'transparent',
-                                    border: 'none',
-                                    color: '#3b82f6',
-                                    cursor: 'pointer',
-                                    fontSize: '12px',
-                                    fontWeight: 600,
-                                    padding: '4px 8px',
-                                    borderRadius: '6px',
-                                    transition: 'background 0.2s'
-                                }}
-                                onMouseEnter={e => e.target.style.background = 'rgba(59, 130, 246, 0.1)'}
-                                onMouseLeave={e => e.target.style.background = 'transparent'}
-                            >
+                            <button type="button" className="nav-pop-link" onClick={markAllAsRead}>
                                 Mark all read
                             </button>
                         )}
                     </div>
 
-                    {/* Notifications List */}
-                    <div style={{ maxHeight: '400px', overflowY: 'auto' }} className="custom-scrollbar">
+                    <div className="nav-pop-list custom-scrollbar">
                         {notifications.length === 0 ? (
-                            <div style={{
-                                padding: '60px 20px',
-                                textAlign: 'center',
-                                color: 'var(--text-faint)'
-                            }}>
-                                <svg style={{ width: '48px', height: '48px', margin: '0 auto 16px', opacity: 0.5 }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-                                </svg>
+                            <div className="nav-pop-empty">
+                                <Bell size={40} strokeWidth={1.4} style={{ margin: '0 auto 12px', opacity: 0.5 }} aria-hidden="true" />
                                 <p style={{ margin: 0, fontWeight: 500 }}>No new notifications</p>
                             </div>
                         ) : (
-                            notifications.map((notification) => (
-                                <div
-                                    key={notification.id}
-                                    className="bell-note"
-                                    onClick={() => !notification.read && markAsRead(notification.id)}
-                                    style={{
-                                        padding: '16px 20px',
-                                        borderBottom: '1px solid rgba(0,0,0,0.03)',
-                                        cursor: notification.read ? 'default' : 'pointer',
-                                        background: notification.read ? 'transparent' : 'rgba(59, 130, 246, 0.04)',
-                                        transition: 'all 0.2s ease',
-                                        position: 'relative'
-                                    }}
-                                    onMouseEnter={(e) => {
-                                        if (!notification.read) e.currentTarget.style.background = 'rgba(59, 130, 246, 0.08)';
-                                    }}
-                                    onMouseLeave={(e) => {
-                                        e.currentTarget.style.background = notification.read ? 'transparent' : 'rgba(59, 130, 246, 0.04)';
-                                    }}
-                                >
-                                    <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
-                                        <div style={{
-                                            width: '8px',
-                                            height: '8px',
-                                            borderRadius: '50%',
-                                            background: getNotificationColor(notification.type),
-                                            marginTop: '8px',
-                                            flexShrink: 0,
-                                            boxShadow: `0 0 0 4px ${getNotificationColor(notification.type)}20`
-                                        }}></div>
-                                        <div style={{ flex: 1 }}>
-                                            <p className="bell-note-title" style={{
-                                                margin: '0 0 4px 0',
-                                                fontWeight: 600,
-                                                fontSize: '14px',
-                                                color: 'var(--text-strong)',
-                                                fontFamily: 'inherit'
-                                            }}>
-                                                {notification.title}
-                                            </p>
-                                            <p className="bell-note-body" style={{
-                                                margin: '0 0 8px 0',
-                                                fontSize: '13px',
-                                                color: 'var(--text-muted)',
-                                                lineHeight: '1.5'
-                                            }}>
-                                                {notification.message}
-                                            </p>
-                                            <p className="bell-note-time" style={{
-                                                margin: 0,
-                                                fontSize: '11px',
-                                                color: 'var(--text-faint)',
-                                                fontWeight: 500
-                                            }}>
-                                                {formatDateTime(notification.created_at, {
+                            notifications.map((n) => {
+                                const unread = !n.read;
+                                return (
+                                    <button
+                                        key={n.id}
+                                        type="button"
+                                        className={`nav-note${unread ? ' is-unread' : ''}`}
+                                        onClick={() => unread && markAsRead(n.id)}
+                                        disabled={!unread}
+                                        style={{ cursor: unread ? 'pointer' : 'default' }}
+                                    >
+                                        <span
+                                            className="nav-note-dot"
+                                            style={{ background: colourOf(n.type), boxShadow: `0 0 0 4px ${colourOf(n.type)}26` }}
+                                        />
+                                        <span className="nav-note-body">
+                                            <p className="nav-note-title">{n.title}</p>
+                                            <p className="nav-note-text">{n.message}</p>
+                                            <p className="nav-note-time">
+                                                {formatDateTime(n.created_at, {
                                                     dateStyle: undefined,
                                                     timeStyle: undefined,
                                                     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
                                                 })}
                                             </p>
-                                        </div>
-                                        {!notification.read && (
-                                            <div style={{
-                                                width: '8px',
-                                                height: '8px',
-                                                borderRadius: '50%',
-                                                background: '#3b82f6',
-                                                marginTop: '6px',
-                                                flexShrink: 0
-                                            }}></div>
-                                        )}
-                                    </div>
-                                </div>
-                            ))
+                                        </span>
+                                        {unread && <span className="nav-note-unread-dot" aria-label="Unread" />}
+                                    </button>
+                                );
+                            })
                         )}
                     </div>
-                </div>
+                </div>,
+                document.body,
             )}
         </div>
     );

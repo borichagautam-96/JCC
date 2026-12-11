@@ -4,6 +4,29 @@ import { useNavigate } from 'react-router-dom';
 import { useDialog } from '../components/DialogProvider';
 import { formatDateTime } from '../utils/datetime';
 import SubmissionDiff from '../components/SubmissionDiff';
+import Select from '../components/Select';
+import PageSkeleton from '../components/PageSkeleton';
+import PageHero from '../components/PageHero';
+import EmptyState from '../components/EmptyState';
+import { Printer } from 'lucide-react';
+
+// Which tab a status belongs to, and what happens next (shown under the status pill).
+const TAB_OF = {
+    draft: 'you', returned: 'you', recalled: 'you', awaiting_receipt: 'you', proof_review: 'you', sample_review: 'you', ready_for_collection: 'you',
+    submitted: 'wait', accepted: 'wait', assigned: 'wait',
+    printing: 'prod', paused: 'prod', printing_completed: 'prod', rework_requested: 'prod', rework_printing: 'prod', printing_remainder: 'prod', dispatched: 'prod',
+    completed: 'done', cancelled: 'done', rejected: 'done',
+};
+const NEXT_STEP = {
+    draft: 'Finish and submit it', returned: 'Fix what the coordinator flagged and resubmit', recalled: 'Edit and resubmit',
+    awaiting_receipt: 'Confirm you received it', proof_review: 'Check the proof copy', sample_review: 'Approve the first printed copy',
+    ready_for_collection: 'Collect it from the print room',
+    submitted: 'Waiting for the coordinator to verify', accepted: 'In the queue — waiting for an operator', assigned: 'An operator will start soon',
+    printing: 'Being printed now', paused: 'Printing paused by the operator', printing_completed: 'Printed — being finished',
+    rework_requested: 'Rework is being arranged', rework_printing: 'Rework is being printed', printing_remainder: 'Rest of the job is being printed',
+    dispatched: 'On its way to you',
+};
+const TABS = [['all', 'All'], ['you', 'Needs you'], ['wait', 'Waiting'], ['prod', 'In production'], ['done', 'Closed']];
 
 // Status → badge. Covers the full Phase 3–10 lifecycle; Slice A only produces
 // draft / submitted, but the map is complete so later slices need no change here.
@@ -75,7 +98,7 @@ const JobHistoryPage = () => {
     const [details, setDetails] = useState({});
     const [logs, setLogs] = useState({}); // jobId -> { events, totals }
     const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all'); // a tab id: all | you | wait | prod | done
     const [reworkJob, setReworkJob] = useState(null);
     const [reworkForm, setReworkForm] = useState(null);
     const [reworkBusy, setReworkBusy] = useState(false);
@@ -470,39 +493,41 @@ const JobHistoryPage = () => {
 
     const q = search.trim().toLowerCase();
     const filtered = jobs.filter((j) => {
-        if (statusFilter !== 'all' && j.status !== statusFilter) return false;
+        if (statusFilter !== 'all' && TAB_OF[j.status] !== statusFilter) return false;
         if (!q) return true;
         return [(j.job_number || ''), (j.request_id || ''), (j.project_name || '')].some((v) => v.toLowerCase().includes(q));
     });
-    const statusOptions = [...new Set(jobs.map((j) => j.status))];
+    const tabCount = (id) => (id === 'all' ? jobs.length : jobs.filter((j) => TAB_OF[j.status] === id).length);
 
     if (loading) {
-        return (
-            <div className="flex items-center justify-center" style={{ minHeight: '80vh' }}>
-                <div className="spinner"></div>
-            </div>
-        );
+        return <PageSkeleton table rows={7} columns={6} />;
     }
 
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                        <h1 className="page-title">My Printing Jobs</h1>
-                        <p className="page-subtitle">Track your printing requests and their status</p>
-                    </div>
+                <PageHero icon={Printer} title="My Printing Jobs" sub="Track your printing requests and their status"
+                    stats={[
+                        { label: 'Need you', value: tabCount('you'), tone: tabCount('you') ? 'warn' : undefined },
+                        { label: 'In progress', value: tabCount('wait') + tabCount('prod') },
+                        { label: 'Closed', value: tabCount('done'), tone: 'good' },
+                    ]}>
                     <button className="btn btn-primary" onClick={() => navigate('/job-creation')}>+ New Printing Job</button>
+                </PageHero>
+
+                <div className="pt-tabs" role="tablist" aria-label="Filter jobs by stage">
+                    {TABS.map(([id, label]) => (
+                        <button key={id} type="button" role="tab" aria-selected={statusFilter === id}
+                            className={`pt-tab${statusFilter === id ? ' is-active' : ''}${id === 'you' && tabCount('you') ? ' is-alert' : ''}`}
+                            onClick={() => setStatusFilter(id)}>
+                            {label}<span className="pt-tab-n">{tabCount(id)}</span>
+                        </button>
+                    ))}
                 </div>
 
-                {/* Search + filter */}
                 <div className="glass-card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
                     <input className="input-field premium-search-field" style={{ flex: '1 1 240px' }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search job no or project…" />
-                    <select className="input-field" style={{ width: 'auto' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                        <option value="all">All statuses</option>
-                        {statusOptions.map((s) => <option key={s} value={s}>{badge(s).label}</option>)}
-                    </select>
-                    <span className="text-muted" style={{ fontSize: '0.82rem' }}>{filtered.length} of {jobs.length}</span>
+                    <span className="pt-count">{filtered.length} of {jobs.length}</span>
                 </div>
 
                 <div className="glass-card">
@@ -523,8 +548,10 @@ const JobHistoryPage = () => {
                             <tbody>
                                 {filtered.length === 0 ? (
                                     <tr>
-                                        <td colSpan="8" className="text-center" style={{ color: '#999', padding: '2rem' }}>
-                                            {jobs.length === 0 ? 'No printing jobs yet. Click “New Printing Job” to create one.' : 'No jobs match your search.'}
+                                        <td colSpan="8">
+                                            {jobs.length === 0
+                                                ? <EmptyState icon="doc" title="No printing jobs yet" hint="Raise your first request and track it here." action={{ label: '+ New Printing Job', onClick: () => navigate('/job-creation') }} />
+                                                : <EmptyState icon="search" title="No jobs here" hint="Try another tab or clear the search." />}
                                         </td>
                                     </tr>
                                 ) : (
@@ -558,6 +585,7 @@ const JobHistoryPage = () => {
                                                     </td>
                                                     <td>
                                                         <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${b.cls}`}>{b.label}</span>
+                                                        {NEXT_STEP[job.status] && <span className={`pt-next${TAB_OF[job.status] === 'you' ? ' is-you' : ''}`}>{NEXT_STEP[job.status]}</span>}
                                                     </td>
                                                     <td>{job.queue_position ? `#${job.queue_position}` : '-'}</td>
                                                     <td className="text-muted">{formatDate(job.submitted_at)}</td>
@@ -863,21 +891,21 @@ const JobHistoryPage = () => {
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Paper GSM</label>
-                                    <select className="input-field" value={reworkForm.paper_gsm}
+                                    <Select className="input-field" value={reworkForm.paper_gsm}
                                             onChange={(e) => setReworkForm({ ...reworkForm, paper_gsm: e.target.value })}>
                                         {/* Blank means "whatever the document already uses" — the
                                             common case, and what happened before this field existed. */}
                                         <option value="">Same as document</option>
                                         {paperOptions.gsms.map((g) => <option key={g} value={g}>{g} GSM</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Paper size</label>
-                                    <select className="input-field" value={reworkForm.paper_size}
+                                    <Select className="input-field" value={reworkForm.paper_size}
                                             onChange={(e) => setReworkForm({ ...reworkForm, paper_size: e.target.value })}>
                                         <option value="">Same as document</option>
                                         {paperOptions.sizes.map((z) => <option key={z} value={z}>{z}</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                             </div>
 

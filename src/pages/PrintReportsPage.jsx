@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
+import KpiCard from '../components/KpiCard';
+import TickRing from '../components/charts/TickRing';
+import BarList from '../components/charts/BarList';
+import PageSkeleton from '../components/PageSkeleton';
+import EmptyState from '../components/EmptyState';
+import PageHero from '../components/PageHero';
+import { ChartColumn } from 'lucide-react';
 
 // Status → label + accent, ordered along the workflow.
 const STATUS_META = [
@@ -47,17 +54,44 @@ const PrintReportsPage = () => {
     }, [fetchStats]);
 
     if (loading) {
-        return <div className="flex items-center justify-center" style={{ minHeight: '80vh' }}><div className="spinner"></div></div>;
+        return <PageSkeleton kpis={5} rows={6} />;
     }
 
     const byStatus = {};
     (stats?.byStatus || []).forEach((r) => { byStatus[r.status] = r.c; });
     const total = stats?.total ?? Object.values(byStatus).reduce((a, b) => a + b, 0);
-    const maxStatus = Math.max(1, ...STATUS_META.map((s) => byStatus[s.key] || 0));
     const isCoordinatorView = stats?.scope === 'all';
 
     const activeInPipeline = ['submitted', 'accepted', 'assigned', 'printing', 'paused', 'printing_completed', 'ready_for_collection', 'awaiting_receipt', 'proof_review', 'rework_requested', 'rework_printing']
         .reduce((sum, k) => sum + (byStatus[k] || 0), 0);
+
+    // The ring groups the per-status counts into four honest buckets; anything the page does
+    // not know about lands in "Other" so the ring always adds up to the real total.
+    const sumOf = (keys) => keys.reduce((sum, k) => sum + (byStatus[k] || 0), 0);
+    const ringSlices = [
+        { key: 'pipeline', label: 'In pipeline', value: activeInPipeline, color: 'var(--stat-purple)' },
+        { key: 'completed', label: 'Completed', value: sumOf(['completed']), color: 'var(--stat-green-strong)' },
+        { key: 'attention', label: 'Returned / rejected', value: sumOf(['returned', 'rejected']), color: 'var(--stat-orange)' },
+        { key: 'closed', label: 'Recalled / draft / cancelled', value: sumOf(['recalled', 'draft', 'cancelled']), color: 'var(--text-muted)' },
+    ];
+    const ringKnown = ringSlices.reduce((sum, s) => sum + s.value, 0);
+    if (total > ringKnown) ringSlices.push({ key: 'other', label: 'Other', value: total - ringKnown, color: 'var(--stat-sky)' });
+
+    const barRows = STATUS_META.filter((s) => (byStatus[s.key] || 0) > 0).map((s) => {
+        const count = byStatus[s.key] || 0;
+        return {
+            key: s.key,
+            label: s.label,
+            value: count,
+            color: s.color,
+            detail: (
+                <>
+                    <strong>{s.label}</strong>
+                    <div>{count} {count === 1 ? 'job' : 'jobs'} · {Math.round((count / Math.max(1, total)) * 100)}% of all</div>
+                </>
+            ),
+        };
+    });
 
     const summaryCards = [
         { label: 'Total Jobs', value: total, color: 'var(--stat-navy)' },
@@ -70,22 +104,13 @@ const PrintReportsPage = () => {
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header">
-                    <div>
-                        <h1 className="page-title">Printing Reports</h1>
-                        <p className="page-subtitle">
-                            {isCoordinatorView ? 'Overview of all printing jobs, workload, and turnaround' : 'Your printing job summary'}
-                        </p>
-                    </div>
-                </div>
+                <PageHero icon={ChartColumn} title="Printing Reports"
+                    sub={isCoordinatorView ? 'Overview of all printing jobs, workload, and turnaround' : 'Your printing job summary'} />
 
                 {/* Summary cards */}
                 <div className="card-grid mb-xl" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: 'var(--spacing-xl)' }}>
-                    {summaryCards.map((c) => (
-                        <div key={c.label} className="metric-card">
-                            <h3 className="metric-label">{c.label}</h3>
-                            <p className="metric-value" style={{ color: c.color }}>{c.value}</p>
-                        </div>
+                    {summaryCards.map((c, i) => (
+                        <KpiCard key={c.label} index={i} label={c.label} value={c.value} color={c.color} />
                     ))}
                 </div>
 
@@ -95,20 +120,12 @@ const PrintReportsPage = () => {
                     {total === 0 ? (
                         <p className="text-muted" style={{ margin: 0 }}>No jobs yet.</p>
                     ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                            {STATUS_META.filter((s) => (byStatus[s.key] || 0) > 0).map((s) => {
-                                const count = byStatus[s.key] || 0;
-                                return (
-                                    <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                        <div style={{ width: '160px', fontSize: '0.85rem', color: 'var(--text-body)', flexShrink: 0 }}>{s.label}</div>
-                                        <div style={{ flex: 1, height: '22px', background: 'var(--surface-3)', borderRadius: '6px', overflow: 'hidden' }}>
-                                            <div style={{ height: '100%', width: `${(count / maxStatus) * 100}%`, background: s.color, borderRadius: '6px', transition: 'width 0.3s ease' }} />
-                                        </div>
-                                        <div style={{ width: '44px', textAlign: 'right', fontWeight: 700, color: s.color }}>{count}</div>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        <>
+                            <div style={{ marginBottom: '1.5rem' }}>
+                                <TickRing slices={ringSlices} centerLabel="Total jobs" />
+                            </div>
+                            <BarList rows={barRows} />
+                        </>
                     )}
                 </div>
 
@@ -116,22 +133,12 @@ const PrintReportsPage = () => {
                     <>
                         {/* Turnaround */}
                         <div className="card-grid mb-xl" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: 'var(--spacing-xl)' }}>
-                            <div className="metric-card">
-                                <h3 className="metric-label">Avg. time to verify</h3>
-                                <p className="metric-value" style={{ color: 'var(--stat-blue)' }}>
-                                    {stats?.turnaround?.avg_verify_hrs != null ? `${stats.turnaround.avg_verify_hrs} h` : '—'}
-                                </p>
-                            </div>
-                            <div className="metric-card">
-                                <h3 className="metric-label">Avg. total turnaround</h3>
-                                <p className="metric-value" style={{ color: 'var(--stat-green-strong)' }}>
-                                    {stats?.turnaround?.avg_total_hrs != null ? `${stats.turnaround.avg_total_hrs} h` : '—'}
-                                </p>
-                            </div>
-                            <div className="metric-card">
-                                <h3 className="metric-label">Jobs completed</h3>
-                                <p className="metric-value" style={{ color: 'var(--stat-green-strong)' }}>{stats?.turnaround?.completed_count ?? 0}</p>
-                            </div>
+                            <KpiCard index={0} label="Avg. time to verify" color="var(--stat-blue)"
+                                value={stats?.turnaround?.avg_verify_hrs != null ? `${stats.turnaround.avg_verify_hrs} h` : '—'} />
+                            <KpiCard index={1} label="Avg. total turnaround" color="var(--stat-green-strong)"
+                                value={stats?.turnaround?.avg_total_hrs != null ? `${stats.turnaround.avg_total_hrs} h` : '—'} />
+                            <KpiCard index={2} label="Jobs completed" color="var(--stat-green-strong)"
+                                value={Number(stats?.turnaround?.completed_count) || 0} />
                         </div>
 
                         {/* Operator workload */}
@@ -144,7 +151,7 @@ const PrintReportsPage = () => {
                                     </thead>
                                     <tbody>
                                         {(stats?.operators || []).length === 0 ? (
-                                            <tr><td colSpan="3" className="text-center" style={{ color: 'var(--text-muted)', padding: '1.5rem' }}>No operators configured.</td></tr>
+                                            <tr><td colSpan="3" style={{ padding: 0 }}><EmptyState icon="inbox" title="No operators configured." compact /></td></tr>
                                         ) : stats.operators.map((o) => (
                                             <tr key={o.id}>
                                                 <td style={{ fontWeight: 600 }}>{o.name}</td>
@@ -167,7 +174,7 @@ const PrintReportsPage = () => {
                                     </thead>
                                     <tbody>
                                         {(stats?.locationStats || []).length === 0 ? (
-                                            <tr><td colSpan="2" className="text-center" style={{ color: 'var(--text-muted)', padding: '1.5rem' }}>No data yet.</td></tr>
+                                            <tr><td colSpan="2" style={{ padding: 0 }}><EmptyState icon="inbox" title="No data yet." compact /></td></tr>
                                         ) : stats.locationStats.map((l) => (
                                             <tr key={l.location}>
                                                 <td style={{ fontWeight: 600 }}>{l.location}</td>
@@ -189,7 +196,7 @@ const PrintReportsPage = () => {
                                     </thead>
                                     <tbody>
                                         {(stats?.departmentStats || []).length === 0 ? (
-                                            <tr><td colSpan="2" className="text-center" style={{ color: 'var(--text-muted)', padding: '1.5rem' }}>No data yet.</td></tr>
+                                            <tr><td colSpan="2" style={{ padding: 0 }}><EmptyState icon="inbox" title="No data yet." compact /></td></tr>
                                         ) : stats.departmentStats.map((d) => (
                                             <tr key={d.department}>
                                                 <td style={{ fontWeight: 600 }}>{d.department}</td>

@@ -69,6 +69,10 @@ export const formatDateTimeShort = (value, { fallback = '-', ...options } = {}) 
 export const formatDate = (value, { fallback = '-', ...options } = {}) =>
     format(value, { dateStyle: 'short', ...options }, fallback);
 
+/** Date only with the month spelled out, e.g. "18 Sep 2026" — the same in every locale, so it cannot be misread. */
+export const formatDay = (value, { fallback = '-', ...options } = {}) =>
+    format(value, { day: '2-digit', month: 'short', year: 'numeric', ...options }, fallback);
+
 /** Time only. */
 export const formatTime = (value, { fallback = '-', ...options } = {}) =>
     format(value, { timeStyle: 'short', ...options }, fallback);

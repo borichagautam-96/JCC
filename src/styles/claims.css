@@ -1,0 +1,152 @@
+/* ============================================================================
+   Voucher History + Track Claims — row/card entrances, search highlight, the
+   approval timeline that draws itself, and the waiting meter's marker.
+   Same rules as the rest of the design system: transform/opacity only, all motion
+   under prefers-reduced-motion: no-preference (reduced = the final, static state).
+   ============================================================================ */
+
+/* ---------- Search highlight ---------- */
+.dx-hit {
+    background: rgba(250, 204, 21, 0.38);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+    box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.28);
+}
+:root[data-theme='dark'] .dx-hit {
+    background: rgba(250, 204, 21, 0.28);
+    box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.3);
+}
+
+/* ---------- Table rows rise in, one after another ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-row {
+        animation: dx-row-in 380ms var(--dx-ease-out, ease-out) backwards;
+        animation-delay: calc(var(--i, 0) * 34ms);
+    }
+    @keyframes dx-row-in {
+        from { opacity: 0; transform: translateY(8px); }
+    }
+}
+
+/* ---------- Bell: a short ring when the Remind button is hovered or focused ---------- */
+.dx-bell { display: inline-block; transform-origin: 50% 10%; }
+@media (prefers-reduced-motion: no-preference) {
+    button:hover .dx-bell,
+    button:focus-visible .dx-bell { animation: dx-bell 620ms ease-in-out; }
+    @keyframes dx-bell {
+        15% { transform: rotate(16deg); }
+        30% { transform: rotate(-13deg); }
+        45% { transform: rotate(9deg); }
+        60% { transform: rotate(-6deg); }
+        75% { transform: rotate(3deg); }
+    }
+    .dx-sent-pop { animation: dx-sent-pop 360ms var(--dx-ease-snappy, ease-out); }
+    @keyframes dx-sent-pop { from { transform: scale(0.85); opacity: 0.4; } }
+}
+
+/* ---------- Track Claims ---------- */
+.tc-board { display: grid; gap: 1.25rem; align-items: start; }
+
+/* Each list is its own panel: a tinted surface, a coloured top edge and a header that says
+   what the list is, so the two kinds of claim are never mistaken for one another. */
+.tc-panel {
+    --tc-accent: var(--stat-blue, #2563EB);
+    border: 1px solid var(--border, #dbe3ee);
+    border-top: 4px solid var(--tc-accent);
+    border-radius: 16px;
+    padding: 1rem 1rem 1.1rem;
+    background: color-mix(in srgb, var(--tc-accent) 6%, var(--surface, #fff));
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 26px -14px rgba(15, 23, 42, 0.18);
+    min-width: 0;
+}
+.tc-panel--active { --tc-accent: var(--stat-amber, #D97706); }
+.tc-panel--done { --tc-accent: var(--stat-green-strong, #15803D); }
+.tc-panel-head { margin-bottom: 0.9rem; padding-bottom: 0.7rem; border-bottom: 1px solid color-mix(in srgb, var(--tc-accent) 28%, transparent); }
+.tc-panel-sub { margin: 0.2rem 0 0; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+/* Cards are capped at 350px (they used to stretch to fill the row, ~385px each) and sit at the
+   start of the row; on a narrow screen they shrink to one full-width card per row. */
+.tc-panel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 350px)); gap: 14px; justify-content: start; }
+.tc-panel-empty { margin: 0; padding: 1.5rem 0.5rem; text-align: center; font-size: 0.9rem; color: var(--text-muted, #64748b); }
+
+.tc-col-title { font-size: 1.1rem; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 0.5rem; color: var(--text-strong, #0f172a); }
+/* A deeper amber in the light theme: the stat amber is only ~3.2:1 as text on this tint. */
+.tc-panel--active .tc-col-title { color: #B45309; }
+:root[data-theme='dark'] .tc-panel--active .tc-col-title { color: var(--stat-amber, #FCD34D); }
+.tc-panel--done .tc-col-title { color: var(--stat-green-strong, #15803D); }
+.tc-col-count {
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 0.05rem 0.55rem;
+    border-radius: 999px;
+    background: var(--surface-3, #f1f5f9);
+    color: var(--text-body, #334155);
+}
+
+.tc-card { transition: box-shadow 200ms ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+    .tc-card {
+        animation: dx-rise 460ms var(--dx-ease-out, ease-out) backwards;
+        animation-delay: calc(var(--i, 0) * 70ms);
+        transition: transform 200ms var(--dx-ease-out, ease-out), box-shadow 200ms ease-out;
+    }
+    /* Whole pixels only: a fractional translate would blur the text inside. */
+    .tc-card:hover { transform: translateY(-2px); }
+}
+
+/* The timeline: each row's dot is joined to the next by a line that draws downward. */
+.tc-timeline { display: grid; gap: 6px; }
+.tc-row { position: relative; display: flex; align-items: baseline; gap: 8px; font-size: 0.8rem; }
+.tc-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; align-self: center; position: relative; z-index: 1; }
+.tc-row:not(:last-child)::after,
+.tc-row:not(:first-child)::before {
+    content: '';
+    position: absolute;
+    left: 3.5px;
+    width: 2px;
+    background: color-mix(in srgb, var(--tl, #94A3B8) 45%, transparent);
+    transform-origin: top;
+}
+/* Down from this dot to the next row, and up from this dot to the previous row, so the
+   line is unbroken whatever the row heights are. */
+.tc-row:not(:last-child)::after { top: 50%; bottom: -6px; }
+.tc-row:not(:first-child)::before { top: -6px; bottom: 50%; }
+.tc-row-label { font-weight: 500; color: var(--text-body, #334155); }
+.tc-row-label.is-live { font-weight: 600; }
+.tc-row-value { margin-left: auto; white-space: nowrap; color: var(--text-faint, #94a3b8); font-size: 0.75rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .tc-row:not(:last-child)::after {
+        animation: tc-draw 320ms var(--dx-ease-out, ease-out) backwards;
+        animation-delay: calc(var(--r, 0) * 140ms + 260ms);
+    }
+    .tc-row:not(:first-child)::before {
+        animation: tc-draw 320ms var(--dx-ease-out, ease-out) backwards;
+        animation-delay: calc((var(--r, 1) - 1) * 140ms + 260ms);
+    }
+    @keyframes tc-draw { from { transform: scaleY(0); } }
+    .tc-dot {
+        animation: tc-dot-in 320ms var(--dx-ease-snappy, ease-out) backwards;
+        animation-delay: calc(var(--r, 0) * 140ms + 180ms);
+    }
+    @keyframes tc-dot-in { from { transform: scale(0); } }
+    .tc-dot.is-live::after {
+        content: '';
+        position: absolute;
+        inset: -3px;
+        border-radius: 50%;
+        border: 2px solid var(--tl, #94A3B8);
+        animation: tc-pulse 1.8s ease-out infinite;
+    }
+    @keyframes tc-pulse {
+        from { transform: scale(0.7); opacity: 0.8; }
+        to { transform: scale(1.9); opacity: 0; }
+    }
+}
+/* Reduced motion keeps the ring the old design had, static. */
+@media (prefers-reduced-motion: reduce) {
+    .tc-dot.is-live { box-shadow: 0 0 0 3px color-mix(in srgb, var(--tl, #94A3B8) 20%, transparent); }
+}
+
+.tc-meter { margin-top: 0.55rem; }
+.tc-meter-caption { display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--text-muted, #64748b); margin-top: 0.15rem; }

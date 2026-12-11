@@ -3,6 +3,11 @@ import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDateTime, msSince } from '../utils/datetime';
 import SubmissionDiff from '../components/SubmissionDiff';
+import GlassTabs from '../components/GlassTabs';
+import Select from '../components/Select';
+import EmptyState from '../components/EmptyState';
+import PageHero from '../components/PageHero';
+import { ClipboardCheck } from 'lucide-react';
 
 const TABS = [
     { key: 'pending', label: 'Pending Verification' },
@@ -463,39 +468,32 @@ const PrintCoordinatorPage = () => {
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header">
-                    <div>
-                        <h1 className="page-title">Printing Coordinator</h1>
-                        <p className="page-subtitle">Verify requests, manage the queue, assign operators, and close jobs</p>
-                    </div>
-                </div>
+                <PageHero icon={ClipboardCheck} title="Printing Coordinator" sub="Verify requests, manage the queue, assign operators, and close jobs"
+                    stats={[
+                        { label: 'To verify', value: pending.length, tone: pending.length ? 'warn' : undefined },
+                        { label: 'In queue', value: queue.length },
+                        { label: 'Proofs', value: proof.length, tone: proof.length ? 'warn' : undefined },
+                        { label: 'Ready', value: ready.length, tone: 'good' },
+                    ]} />
 
-                {/* Tabs */}
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
-                    {TABS.map((t) => {
-                        const counts = { pending: pending.length, queue: queue.length, proof: proof.length, ready: ready.length, awaiting: awaiting.length, dispatched: dispatched.length };
-                        const count = counts[t.key] || 0;
-                        return (
-                            <button
-                                key={t.key}
-                                onClick={() => setTab(t.key)}
-                                style={{
-                                    padding: '0.55rem 1rem', borderRadius: '10px', fontWeight: 600, fontSize: '0.9rem', cursor: 'pointer',
-                                    border: tab === t.key ? '1px solid #1E3A5F' : '1px solid #E2E8F0',
-                                    background: tab === t.key ? '#1E3A5F' : '#fff',
-                                    color: tab === t.key ? '#fff' : '#475569',
-                                }}
-                            >
-                                {t.label} {count > 0 && <span style={{ opacity: 0.85 }}>({count})</span>}
-                            </button>
-                        );
-                    })}
+                {/* Tabs: one glass lozenge that glides between the stages. */}
+                <div style={{ marginBottom: '1.25rem' }}>
+                    <GlassTabs
+                        label="Print job stages"
+                        value={tab}
+                        onChange={setTab}
+                        tabs={(() => {
+                            const counts = { pending: pending.length, queue: queue.length, proof: proof.length, ready: ready.length, awaiting: awaiting.length, dispatched: dispatched.length };
+                            return TABS.map((t) => ({ ...t, count: counts[t.key] || 0 }));
+                        })()}
+                    />
                 </div>
 
                 {/* Search */}
                 <div className="glass-card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                     <input className="input-field premium-search-field" style={{ flex: '1 1 260px' }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search job no or requestor…" />
                     {search && <button className="btn btn-sm btn-outline" onClick={() => setSearch('')}>Clear</button>}
+                    <span className="pt-count">{(() => { const m = { pending, queue, proof, ready, awaiting, dispatched }[tab] || []; return `${filterList(m).length} of ${m.length}`; })()}</span>
                 </div>
 
                 {/* Pending */}
@@ -508,7 +506,7 @@ const PrintCoordinatorPage = () => {
                                 </thead>
                                 <tbody>
                                     {filterList(pending).length === 0 ? (
-                                        <tr><td colSpan="7" className="text-center" style={{ color: '#999', padding: '2rem' }}>No jobs awaiting verification.</td></tr>
+                                        <tr><td colSpan="7" style={{ padding: 0 }}><EmptyState icon="inbox" title="No jobs awaiting verification." compact /></td></tr>
                                     ) : filterList(pending).map((job) => (
                                         <React.Fragment key={job.id}>
                                         <tr>
@@ -576,7 +574,7 @@ const PrintCoordinatorPage = () => {
                                             <td style={agingCell(job.submitted_at)}>{formatDate(job.submitted_at)}</td>
                                             <td>
                                                 <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
-                                                    <select
+                                                    <Select
                                                         className="input-field"
                                                         style={{ width: 'auto', minWidth: '150px' }}
                                                         value={assignChoice[job.id] || ''}
@@ -586,7 +584,7 @@ const PrintCoordinatorPage = () => {
                                                         {operators.map((o) => (
                                                             <option key={o.id} value={o.id}>{o.name} — {o.location_name || 'no site'} ({o.active_jobs} active)</option>
                                                         ))}
-                                                    </select>
+                                                    </Select>
                                                     <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => assign(job)}>Assign</button>
                                                     {rushBtn(job)}
                                                 </div>
@@ -616,7 +614,7 @@ const PrintCoordinatorPage = () => {
                                 </thead>
                                 <tbody>
                                     {filterList(ready).length === 0 ? (
-                                        <tr><td colSpan="6" className="text-center" style={{ color: '#999', padding: '2rem' }}>Nothing awaiting collection.</td></tr>
+                                        <tr><td colSpan="6" style={{ padding: 0 }}><EmptyState icon="inbox" title="Nothing awaiting collection." compact /></td></tr>
                                     ) : filterList(ready).map((job) => (
                                         <React.Fragment key={job.id}>
                                         <tr>
@@ -657,7 +655,7 @@ const PrintCoordinatorPage = () => {
                                 </thead>
                                 <tbody>
                                     {filterList(proof).length === 0 ? (
-                                        <tr><td colSpan="6" className="text-center" style={{ color: 'var(--text-muted)', padding: '2rem' }}>Nothing under proof review.</td></tr>
+                                        <tr><td colSpan="6" style={{ padding: 0 }}><EmptyState icon="inbox" title="Nothing under proof review." compact /></td></tr>
                                     ) : filterList(proof).map((job) => (
                                         <React.Fragment key={job.id}>
                                         <tr>
@@ -687,7 +685,7 @@ const PrintCoordinatorPage = () => {
                                                         control left sitting there reads as work still to be done. */}
                                                     {job.open_rework_id && job.open_rework_status === 'pending' && !job.open_rework_operator_id && (
                                                         <>
-                                                            <select
+                                                            <Select
                                                                 className="input-field"
                                                                 style={{ height: '30px', fontSize: '0.78rem', minWidth: '150px', padding: '0 0.4rem' }}
                                                                 value={assignChoice[`rw-${job.id}`] || ''}
@@ -695,7 +693,7 @@ const PrintCoordinatorPage = () => {
                                                             >
                                                                 <option value="">Assign operator…</option>
                                                                 {operators.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                                                            </select>
+                                                            </Select>
                                                             <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => assignRework(job)}>Assign</button>
                                                         </>
                                                     )}
@@ -761,7 +759,7 @@ const PrintCoordinatorPage = () => {
                                 </thead>
                                 <tbody>
                                     {filterList(awaiting).length === 0 ? (
-                                        <tr><td colSpan="6" className="text-center" style={{ color: 'var(--text-muted)', padding: '2rem' }}>Nothing awaiting confirmation.</td></tr>
+                                        <tr><td colSpan="6" style={{ padding: 0 }}><EmptyState icon="inbox" title="Nothing awaiting confirmation." compact /></td></tr>
                                     ) : filterList(awaiting).map((job) => (
                                         <React.Fragment key={job.id}>
                                         <tr>
@@ -791,7 +789,7 @@ const PrintCoordinatorPage = () => {
                                 </thead>
                                 <tbody>
                                     {filterList(dispatched).length === 0 ? (
-                                        <tr><td colSpan="7" className="text-center" style={{ color: '#999', padding: '2rem' }}>Nothing in transit.</td></tr>
+                                        <tr><td colSpan="7" style={{ padding: 0 }}><EmptyState icon="inbox" title="Nothing in transit." compact /></td></tr>
                                     ) : filterList(dispatched).map((job) => (
                                         <React.Fragment key={job.id}>
                                         <tr>

@@ -1,0 +1,311 @@
+/* ============================================================================
+   The floating bar (components/MobileDock.jsx)
+   ----------------------------------------------------------------------------
+   One design on every edge: a slab of sharp glass with a round bite cut out of the edge facing the
+   page, the page you are on rising out of that bite as a glass bubble, and each other destination
+   a raised glass key. Where the bar sits (bottom / top / left / right) only changes which edge is
+   bitten and which way things point; the choice is data-pos on the bar.
+
+   A phone always gets the bottom bar. Desktop gets it in the 'floating' layout (.nav-floating).
+   Motion is under prefers-reduced-motion: no-preference.
+   ============================================================================ */
+
+@property --nx { syntax: '<length-percentage>'; inherits: true; initial-value: -80px; }
+
+@property --bh { syntax: '<number>'; inherits: true; initial-value: 215; }
+
+/* No outlines, and no loud colour. The bar is a soft frosted slab; every key is the same quiet blue-grey
+   tile (--kh is the hue, --ks how much colour: low) that lifts off the bar on a soft shadow. The bubble
+   is one gentle blue (--bh). */
+:root {
+    --dk-bar-top: rgba(255, 255, 255, 0.9);
+    --dk-bar-bot: rgba(238, 243, 250, 0.9);
+    --dk-bar-inner: rgba(19, 28, 43, 0.07);
+    --dk-label: #0f172a;
+}
+:root[data-theme='dark'] {
+    --dk-bar-top: rgba(36, 47, 70, 0.94);
+    --dk-bar-bot: rgba(18, 25, 42, 0.94);
+    --dk-bar-inner: rgba(0, 0, 0, 0.45);
+    --dk-label: #f1f5f9;
+}
+
+.md-dock {
+    display: none;
+    position: fixed;
+    z-index: 36;               /* above the page and header, below the drawer (40) and its scrim (39) */
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    height: 68px;
+    --notch-at: var(--nx) 0;   /* where the bite is cut, in the bar's own box */
+    --notch-r: 36px;
+    --bh: 214;                 /* the bubble's hue: one gentle blue */
+}
+
+/* ---------- The shadow: its own layer, because a mask on the bar would clip the bar's own shadow ---- */
+.md-shadow {
+    position: absolute;
+    inset: 8px 16px;
+    border-radius: 28px;
+    background: rgba(15, 23, 42, 0.62);
+    filter: blur(20px);
+    opacity: 0.3;
+    transform: translateY(12px);
+    pointer-events: none;
+    /* The bite is cut from the shadow too (a little wider), or it would show as a dark halo
+       around the bubble. */
+    -webkit-mask: radial-gradient(circle calc(var(--notch-r) + 14px) at var(--notch-at), transparent calc(var(--notch-r) + 4px), #000 calc(var(--notch-r) + 14px));
+    mask: radial-gradient(circle calc(var(--notch-r) + 14px) at var(--notch-at), transparent calc(var(--notch-r) + 4px), #000 calc(var(--notch-r) + 14px));
+}
+:root[data-theme='dark'] .md-shadow { background: #000; opacity: 0.62; }
+
+/* ---------- The slab: soft frosted glass with a bite cut from one edge ---------- */
+.md-bar {
+    position: absolute;
+    inset: 0;
+    border-radius: 28px;
+    background: linear-gradient(180deg, var(--dk-bar-top) 0%, var(--dk-bar-bot) 100%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+    box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.85), inset 0 -3px 9px var(--dk-bar-inner);
+    -webkit-mask: radial-gradient(circle var(--notch-r) at var(--notch-at), transparent calc(var(--notch-r) - 2px), #000 calc(var(--notch-r) - 1px));
+    mask: radial-gradient(circle var(--notch-r) at var(--notch-at), transparent calc(var(--notch-r) - 2px), #000 calc(var(--notch-r) - 1px));
+}
+:root[data-theme='dark'] .md-bar { box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.1), inset 0 -3px 9px var(--dk-bar-inner); }
+
+/* ---------- The bubble: the page you are on, a glass sphere in that page's colour ---------- */
+.md-bubble {
+    position: absolute;
+    left: var(--nx);
+    top: -28px;
+    width: 56px;
+    height: 56px;
+    margin-left: -28px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: #ffffff;
+    background:
+        radial-gradient(90% 70% at 32% 14%, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0) 56%),
+        linear-gradient(180deg, hsl(var(--bh) 82% 64%), hsl(var(--bh) 78% 52%));
+    box-shadow:
+        inset 0 2px 0 rgba(255, 255, 255, 0.5),
+        inset 0 -5px 9px hsl(var(--bh) 70% 24% / 0.32),
+        0 2px 4px rgba(15, 23, 42, 0.2),
+        0 16px 26px -10px hsl(var(--bh) 80% 48% / 0.5);
+    pointer-events: none;
+}
+.md-bubble.is-off { opacity: 0; transform: scale(0.6); }
+.md-bubble-fx { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; }
+.md-bubble-icon { display: grid; place-items: center; }
+.md-bubble-icon svg { width: 22px; height: 22px; filter: drop-shadow(0 1px 1px rgba(5, 18, 60, 0.4)); }
+.md-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid hsl(var(--bh) 90% 58%); opacity: 0; pointer-events: none; }
+
+/* ---------- The keys: coloured tiles, no outline ---------- */
+.md-items { position: relative; display: grid; grid-template-columns: repeat(var(--slots, 5), 1fr); height: 100%; margin: 0; padding: 0; list-style: none; }
+.md-slot { min-width: 0; padding: 7px 4px; }
+.md-item {
+    --kh: 215;                 /* the one hue every tile shares */
+    --ks: 0.3;                 /* how much colour: a little, so the tiles read as soft blue-grey */
+    position: relative;
+    isolation: isolate;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 20px;
+    background: linear-gradient(180deg, hsl(var(--kh) calc(100% * var(--ks)) 98%), hsl(var(--kh) calc(88% * var(--ks)) 93%));
+    color: var(--dk-label);
+    font-family: inherit;
+    text-decoration: none;
+    /* Soft: a faint contact shadow, then a wide, low-contrast one. The tile floats; it does not stamp. */
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
+        0 1px 1px hsl(var(--kh) calc(45% * var(--ks)) 30% / 0.1),
+        0 8px 16px -6px hsl(var(--kh) calc(55% * var(--ks)) 38% / 0.2),
+        0 20px 30px -14px hsl(var(--kh) calc(60% * var(--ks)) 34% / 0.28);
+    -webkit-tap-highlight-color: transparent;
+    cursor: pointer;
+}
+/* A faint gloss across the top of each tile. */
+.md-item::before {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 2px;
+    height: 36%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+    pointer-events: none;
+    z-index: -1;
+}
+:root[data-theme='dark'] .md-item {
+    background: linear-gradient(180deg, hsl(var(--kh) calc(34% * var(--ks)) 29%), hsl(var(--kh) calc(38% * var(--ks)) 21%));
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.12),
+        0 1px 1px rgba(0, 0, 0, 0.4),
+        0 9px 16px -6px rgba(0, 0, 0, 0.55),
+        0 20px 30px -14px rgba(0, 0, 0, 0.55);
+}
+:root[data-theme='dark'] .md-item::before { background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0)); }
+.md-item:hover {
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
+        0 1px 1px hsl(var(--kh) calc(45% * var(--ks)) 30% / 0.1),
+        0 12px 20px -6px hsl(var(--kh) calc(60% * var(--ks)) 38% / 0.26),
+        0 26px 34px -14px hsl(var(--kh) calc(70% * var(--ks)) 38% / 0.34);
+}
+:root[data-theme='dark'] .md-item:hover {
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.16),
+        0 1px 1px rgba(0, 0, 0, 0.4),
+        0 12px 20px -6px rgba(0, 0, 0, 0.6),
+        0 26px 34px -14px rgba(0, 0, 0, 0.6);
+}
+/* Pressed: the tile sinks and its shadow tightens. */
+.md-item:active {
+    box-shadow:
+        inset 0 3px 8px hsl(var(--kh) calc(50% * var(--ks)) 30% / 0.2),
+        0 1px 1px hsl(var(--kh) calc(45% * var(--ks)) 30% / 0.1);
+}
+:root[data-theme='dark'] .md-item:active { box-shadow: inset 0 3px 7px rgba(0, 0, 0, 0.7), 0 1px 1px rgba(0, 0, 0, 0.5); }
+.md-item:focus-visible { outline: 2px solid var(--sh-focus); outline-offset: 3px; }
+.md-icon { display: grid; place-items: center; height: 22px; color: hsl(var(--kh) calc(60% * var(--ks)) 32%); }
+:root[data-theme='dark'] .md-icon { color: hsl(var(--kh) calc(92% * var(--ks)) 80%); }
+.md-icon svg { width: 20px; height: 20px; }
+.md-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.01em; color: var(--dk-label); }
+/* The page you are on is the bubble: its tile steps back to a bare label beside the bite. */
+.md-item.is-active,
+:root[data-theme='dark'] .md-item.is-active,
+:root[data-theme='dark'] .md-item.is-active:hover,
+.md-item.is-active:hover { background: transparent; box-shadow: none; }
+.md-item.is-active::before { opacity: 0; }
+.md-item.is-active .md-icon { opacity: 0; }
+.md-item.is-active .md-label { color: hsl(var(--bh) 62% 38%); }
+:root[data-theme='dark'] .md-item.is-active .md-label { color: hsl(var(--bh) 85% 80%); }
+
+/* ---------- Where the bar sits ---------- */
+/* BOTTOM is the base above (and what a phone always gets). */
+@media (max-width: 767px) {
+    .md-dock { display: block; }
+    /* Room under the page, above the form's own floating bar, and out of the way while typing. */
+    .dx-shell .app-global-content { padding-bottom: 100px; }
+    .fp-dock { bottom: 92px !important; }
+    .dx-shell:has(input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="range"]):focus, textarea:focus) .md-dock { display: none; }
+}
+
+.nav-floating .md-dock { display: block; }
+@media (min-width: 768px) {
+    .nav-floating .md-dock { left: 50%; right: auto; width: min(700px, calc(100% - 32px)); translate: -50% 0; }
+    .nav-floating .md-label { font-size: 0.72rem; }
+    .nav-floating:has(input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="range"]):focus, textarea:focus) .md-dock { display: none; }
+
+    /* TOP: under the header. The bite is in the bottom edge; labels sit above the icons. */
+    .nav-floating .md-dock[data-pos='top'] {
+        top: 76px;
+        bottom: auto;
+        --notch-at: var(--nx) 100%;
+    }
+    .nav-floating .md-dock[data-pos='top'] .md-shadow { transform: translateY(8px); }
+    .nav-floating .md-dock[data-pos='top'] .md-bubble { top: calc(100% - 28px); }
+    .nav-floating .md-dock[data-pos='top'] .md-item { flex-direction: column-reverse; justify-content: flex-start; padding-top: 7px; }
+
+    /* LEFT / RIGHT: a tall dock at the middle of the edge; the bite is in the edge facing the page
+       and the bubble slides up and down it. */
+    .nav-floating .md-dock[data-pos='left'],
+    .nav-floating .md-dock[data-pos='right'] {
+        top: 50%;
+        bottom: auto;
+        left: 14px;
+        right: auto;
+        width: 100px;
+        height: calc(var(--slots) * 64px);
+        translate: 0 -50%;
+    }
+    .nav-floating .md-dock[data-pos='right'] { left: auto; right: 14px; }
+    .nav-floating .md-dock[data-pos='left'] { --notch-at: 100% var(--nx); }
+    .nav-floating .md-dock[data-pos='right'] { --notch-at: 0 var(--nx); }
+    .nav-floating .md-dock[data-pos='left'] .md-shadow { transform: translateX(10px); }
+    .nav-floating .md-dock[data-pos='right'] .md-shadow { transform: translateX(-10px); }
+    .nav-floating .md-dock[data-pos='left'] .md-items,
+    .nav-floating .md-dock[data-pos='right'] .md-items { grid-template-columns: 1fr; grid-template-rows: repeat(var(--slots), 1fr); }
+    .nav-floating .md-dock[data-pos='left'] .md-bubble,
+    .nav-floating .md-dock[data-pos='right'] .md-bubble { left: calc(100% - 28px); top: var(--nx); margin: 0; translate: 0 -50%; }
+    .nav-floating .md-dock[data-pos='right'] .md-bubble { left: -28px; }
+    /* The active label steps away from the bite (which is cut into the facing edge). */
+    .nav-floating .md-dock[data-pos='left'] .md-item.is-active { padding-right: 38px; }
+    .nav-floating .md-dock[data-pos='right'] .md-item.is-active { padding-left: 38px; }
+
+    /* Room for the dock, below the header (which keeps its full width). */
+    .nav-floating .app-global-content { padding-bottom: 24px; }
+    .nav-floating.nav-pos-bottom .app-global-content { padding-bottom: 104px; }
+    .nav-floating.nav-pos-top .dx-page { padding-top: 84px; }
+    .nav-floating.nav-pos-left .dx-page { padding-left: 120px; }
+    .nav-floating.nav-pos-right .dx-page { padding-right: 120px; }
+    .nav-floating.nav-pos-bottom .fp-dock { bottom: 96px !important; }
+    .nav-floating:not(.nav-pos-bottom) .fp-dock { bottom: 14px !important; }
+    .nav-floating.nav-pos-top .fp-bar { top: 156px !important; }
+}
+
+/* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    /* The bar arrives from its own edge. */
+    .md-dock { animation: md-from-bottom 520ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes md-from-bottom { from { opacity: 0; transform: translateY(28px); } }
+    .nav-floating .md-dock[data-pos='top'] { animation-name: md-from-top; }
+    @keyframes md-from-top { from { opacity: 0; transform: translateY(-26px); } }
+    .nav-floating .md-dock[data-pos='left'] { animation-name: md-from-left; }
+    @keyframes md-from-left { from { opacity: 0; transform: translateX(-28px); } }
+    .nav-floating .md-dock[data-pos='right'] { animation-name: md-from-right; }
+    @keyframes md-from-right { from { opacity: 0; transform: translateX(28px); } }
+
+    /* The bubble and the bite travel together: --nx is a registered property, so the mask and the
+       bubble animate from the same value, on a spring that overshoots a touch and settles. */
+    .md-dock { transition: --nx 560ms cubic-bezier(0.34, 1.32, 0.5, 1), --bh 560ms ease-in-out; }
+    .md-bubble { transition: opacity 220ms ease-out, transform 300ms var(--dx-ease-snappy, ease-out); }
+
+    /* On every change of page (the fx layer is re-created, so these restart): the bubble stretches
+       along its path as it travels, the icon spins in, a ring spreads where it lands. */
+    .md-bubble-fx { animation: md-stretch-x 560ms cubic-bezier(0.34, 1.32, 0.5, 1) backwards; }
+    @keyframes md-stretch-x {
+        0% { transform: scale(0.9, 0.9); }
+        30% { transform: scale(1.3, 0.82); }
+        100% { transform: none; }
+    }
+    .nav-floating .md-dock[data-pos='left'] .md-bubble-fx,
+    .nav-floating .md-dock[data-pos='right'] .md-bubble-fx { animation-name: md-stretch-y; }
+    @keyframes md-stretch-y {
+        0% { transform: scale(0.9, 0.9); }
+        30% { transform: scale(0.82, 1.3); }
+        100% { transform: none; }
+    }
+    .md-bubble-icon { animation: md-icon-in 520ms 140ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+    @keyframes md-icon-in { from { transform: scale(0.2) rotate(-70deg); opacity: 0; } }
+    .md-ring { animation: md-ring 760ms 260ms ease-out backwards; }
+    @keyframes md-ring { from { transform: scale(1); opacity: 0.7; } to { transform: scale(2); opacity: 0; } }
+
+    /* The keys: hover lifts a whole pixel, a press sinks, the label of the new page settles in. */
+    .md-item { transition: transform 180ms cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 220ms ease-out, border-color 160ms ease-out, background-color 200ms ease-out, padding 360ms cubic-bezier(0.34, 1.32, 0.5, 1); }
+    .md-item:hover { transform: translateY(-2px); }
+    .md-item:active { transform: translateY(1px) scale(0.97); transition-duration: 90ms; }
+    .md-item.is-active { transform: none; }
+    .md-icon { transition: opacity 240ms ease-out, transform 240ms var(--dx-ease-snappy, ease-out); }
+    .md-item:hover .md-icon { transform: translateY(-1px); }
+    .md-label { transition: color 220ms ease-out; }
+    .md-item.is-active .md-label { animation: md-label-in 460ms 120ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes md-label-in { from { opacity: 0; transform: translateY(6px); } }
+    /* The key that has just been left fades its glass back in. */
+    .md-item:not(.is-active) { animation: md-key-in 420ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes md-key-in { from { opacity: 0.4; } }
+}
+@media (prefers-reduced-motion: reduce) {
+    .md-item.is-active .md-label { transition: none; }
+}
+@media print { .md-dock { display: none !important; } }

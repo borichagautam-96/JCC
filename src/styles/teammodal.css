@@ -1,0 +1,234 @@
+/* ============================================================================
+   The "D&T Team" window (components/TeamModal.jsx)
+   ----------------------------------------------------------------------------
+   A deep header, the people overlapping its edge, then the facts. Solid surfaces,
+   so it stays readable over any page. Motion is under
+   prefers-reduced-motion: no-preference.
+   ============================================================================ */
+
+.team-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1400;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem;
+    background: rgba(8, 13, 28, 0.62);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+.tt-card {
+    width: min(760px, 100%);
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 24px;
+    background: var(--surface, #fff);
+    color: var(--text-body, #334155);
+    box-shadow: 0 40px 90px -30px rgba(2, 6, 23, 0.75);
+}
+
+.tt-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: 1.5rem 1.5rem 4.6rem;
+    text-align: center;
+    color: #fff;
+    background: linear-gradient(135deg, #14213d 0%, #1e3a8a 55%, #155e75 100%);
+}
+.tt-glow { position: absolute; z-index: -1; width: 320px; height: 320px; border-radius: 50%; pointer-events: none; }
+.tt-glow-a { top: -170px; left: -60px; background: radial-gradient(closest-side, rgba(56, 189, 248, 0.55), transparent); }
+.tt-glow-b { bottom: -190px; right: -50px; background: radial-gradient(closest-side, rgba(129, 140, 248, 0.6), transparent); }
+.tt-mark { width: 44px; height: 44px; margin: 0 auto 10px; display: block; }
+.tt-card .tt-title { margin: 0; font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; color: #fff; }
+.tt-sub { margin: 4px 0 0; font-size: 0.92rem; color: #e0eaff; }
+.tt-unit { margin: 10px 0 0; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #a5d8ff; }
+.tt-card .tt-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    box-shadow: none;
+    cursor: pointer;
+}
+.tt-card .tt-close:hover { background: rgba(255, 255, 255, 0.24); }
+.tt-card .tt-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.tt-members {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 16px;
+    margin-top: -3.4rem;
+    padding: 0 1.5rem;
+}
+.tt-member {
+    flex: 1 1 240px;
+    max-width: 300px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 1.1rem 1rem 1rem;
+    text-align: center;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 20px;
+    background: var(--surface, #fff);
+    box-shadow: 0 18px 36px -24px rgba(15, 23, 42, 0.55);
+}
+
+/* 144 = the 128px photo, plus 4px of ring and 4px of border on each side. 128 and 4 are on purpose:
+   they are whole numbers of screen pixels at 125% and 150% scaling too. Anything else is rounded,
+   the photo no longer matches its file pixel for pixel, and it blurs. */
+.tt-photo { position: relative; width: 144px; height: 144px; margin-bottom: 12px; }
+.tt-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(#38bdf8, #6366f1, #34d399, #38bdf8);
+}
+.tt-face {
+    position: absolute;
+    inset: 4px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 50%;
+    border: 4px solid var(--surface, #fff);
+    background: var(--surface-3, #eef2f7);
+    isolation: isolate;
+}
+/* A fixed size, never a percentage: it has to match the file pixel for pixel. */
+.tt-face img { width: 128px; height: 128px; max-width: none; }
+.tt-initials { font-size: 1.8rem; font-weight: 800; color: var(--primary); }
+
+.tt-who { min-width: 0; max-width: 100%; }
+.tt-card .tt-name { margin: 0; font-size: 1.05rem; font-weight: 750; color: var(--text-strong, #0f172a); }
+.tt-role { margin: 2px 0 0; font-size: 0.82rem; color: var(--text-muted, #64748b); }
+.tt-email { margin: 3px 0 0; font-size: 0.82rem; color: var(--text-muted, #64748b); overflow-wrap: anywhere; user-select: all; }
+.tt-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.tt-card .tt-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 6px 13px;
+    border: 1px solid var(--border, #dbe3ee);
+    border-radius: 999px;
+    background: var(--surface-2, #f8fafc);
+    color: var(--text-body, #334155);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-decoration: none;
+    box-shadow: none;
+    cursor: pointer;
+}
+.tt-card .tt-btn:hover { border-color: var(--primary); color: var(--primary); }
+.tt-card .tt-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tt-card .tt-btn.is-done { border-color: var(--stat-emerald, #059669); color: var(--stat-emerald, #059669); }
+
+.tt-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 0.8fr); gap: 10px; margin: 18px 0 0; padding: 0 1.5rem; }
+.tt-fact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 9px;
+    align-items: center;
+    padding: 10px 11px;
+    border-radius: 14px;
+    background: var(--surface-2, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+}
+.tt-fact-icon {
+    grid-row: span 2;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 13%, transparent);
+}
+.tt-fact dt { font-size: 0.64rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.tt-fact dd { margin: 0; font-size: 0.84rem; font-weight: 700; color: var(--text-strong, #0f172a); }
+.tt-fact dd.is-live { color: var(--stat-emerald, #059669); }
+.tt-live { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--stat-emerald, #059669); }
+.tt-live::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: inherit; opacity: 0; }
+
+.tt-foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px 16px;
+    flex-wrap: wrap;
+    margin-top: 18px;
+    padding: 12px 1.5rem 16px;
+    border-top: 1px solid var(--border, #e2e8f0);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-muted, #64748b);
+}
+
+@media (max-width: 620px) {
+    .team-modal-overlay { padding: 0.6rem; }
+    .tt-hero { padding-bottom: 4.2rem; }
+    .tt-members { flex-direction: column; align-items: stretch; gap: 10px; padding: 0 0.9rem; }
+    .tt-member { flex: none; max-width: none; flex-direction: row; align-items: center; gap: 12px; padding: 0.9rem 0.8rem; text-align: left; }
+    .tt-photo { flex: none; width: 80px; height: 80px; margin: 0; }
+    .tt-face img { width: 64px; height: 64px; }
+    .tt-email { font-size: 0.74rem; }
+    .tt-actions { justify-content: flex-start; margin-top: 8px; }
+    .tt-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 0.9rem; }
+    .tt-fact { column-gap: 7px; padding: 9px 8px; }
+    .tt-fact-icon { width: 26px; height: 26px; }
+    .tt-fact dd { font-size: 0.8rem; }
+    .tt-foot { padding: 12px 0.9rem 14px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .team-modal-overlay { animation: tt-fade 240ms ease-out; }
+    @keyframes tt-fade { from { opacity: 0; } }
+    .tt-card { animation: tt-card-in 480ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes tt-card-in { from { opacity: 0; transform: translateY(34px); } }
+
+    .tt-glow-a { animation: tt-drift-a 9s ease-in-out infinite alternate; }
+    .tt-glow-b { animation: tt-drift-b 11s ease-in-out infinite alternate; }
+    @keyframes tt-drift-a { to { transform: translate(120px, 45px); } }
+    @keyframes tt-drift-b { to { transform: translate(-130px, -40px); } }
+    .tt-mark { animation: tt-drop 600ms 120ms var(--dx-ease-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)) backwards; }
+    @keyframes tt-drop { from { opacity: 0; transform: translateY(-18px) scale(0.6); } }
+    .tt-title, .tt-sub, .tt-unit { animation: tt-rise 420ms 200ms var(--dx-ease-out, ease-out) backwards; }
+    .tt-sub { animation-delay: 260ms; }
+    .tt-unit { animation-delay: 320ms; }
+    @keyframes tt-rise { from { opacity: 0; transform: translateY(10px); } }
+
+    /* Each person swings up into place, one after the other. */
+    .tt-member { animation: tt-member-in 620ms var(--dx-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) backwards; animation-delay: calc(var(--i, 0) * 130ms + 260ms); transition: translate 240ms ease-out, box-shadow 240ms ease-out; }
+    @keyframes tt-member-in { from { opacity: 0; transform: translateY(40px); } }
+    .tt-member:hover { translate: 0 -5px; box-shadow: 0 28px 44px -24px rgba(15, 23, 42, 0.6); }
+    /* The tilt is applied only under the pointer: left on all the time, it softens the photo. */
+    .tt-photo { transition: transform 220ms ease-out; }
+    .tt-member:hover .tt-photo { transform: perspective(520px) rotateY(calc(var(--lean-x, 0) * 28deg)) rotateX(calc(var(--lean-y, 0) * -28deg)); }
+    .tt-ring { animation: tt-turn 7s linear infinite; }
+    @keyframes tt-turn { to { transform: rotate(360deg); } }
+    .tt-face { animation: tt-pop 620ms var(--dx-ease-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)) backwards; animation-delay: calc(var(--i, 0) * 130ms + 420ms); }
+    @keyframes tt-pop { from { transform: scale(0.4); opacity: 0; } }
+
+    .tt-fact { animation: tt-rise 400ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 70ms + 520ms); }
+    .tt-live::after { animation: tt-pulse 1.8s ease-out infinite; }
+    @keyframes tt-pulse { from { opacity: 0.55; transform: scale(1); } to { opacity: 0; transform: scale(3); } }
+    .tt-btn { transition: border-color 150ms ease-out, color 150ms ease-out; }
+}

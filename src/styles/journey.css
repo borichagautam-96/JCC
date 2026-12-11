@@ -1,0 +1,189 @@
+/* ============================================================================
+   Approval journey rail + approved seal (JCC)
+   ----------------------------------------------------------------------------
+   Depth lives on the coins and the groove (containers with no words in them). Labels sit
+   below and never move. Motion is transform / opacity / box-shadow / stroke-dashoffset only,
+   all under prefers-reduced-motion: no-preference; reduced motion shows the finished picture.
+   ============================================================================ */
+
+.jr {
+    --coin: 36px;
+    --jr-pad: 4px;
+    position: relative;
+    padding-top: var(--jr-pad);
+    --jr-done: #10b981;
+    --jr-info: #d97706;
+    --jr-live-c: var(--jr-live, var(--stat-blue, #2563eb));
+}
+.jr--compact { --coin: 30px; }
+
+/* ---- the groove and its fill ---- */
+.jr-rail { position: absolute; left: 12.5%; right: 12.5%; top: calc(var(--jr-pad) + var(--coin) / 2); height: 0; z-index: 0; }
+.jr-groove, .jr-fill { position: absolute; left: 0; right: 0; top: -3px; height: 6px; border-radius: 999px; }
+.jr-groove {
+    background: var(--ch-track, rgba(15, 23, 42, 0.1));
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.28), 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.jr-fill {
+    background: linear-gradient(90deg, #14b8a6, #10b981);
+    box-shadow: 0 0 10px rgba(16, 185, 129, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    transform-origin: left center;
+    transform: scaleX(var(--f, 0));
+}
+
+/* ---- the marker: a halo that rides the groove to the claim's stage ---- */
+.jr-marker {
+    --mk: var(--jr-live-c);
+    position: absolute;
+    left: 0; top: 0;
+    width: calc(var(--coin) + 12px);
+    height: calc(var(--coin) + 12px);
+    margin: calc((var(--coin) + 12px) / -2) 0 0 calc((var(--coin) + 12px) / -2);
+    border-radius: 50%;
+    border: 2px solid var(--mk);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--mk) 16%, transparent), 0 0 18px color-mix(in srgb, var(--mk) 50%, transparent);
+    transform: translateX(calc(var(--n) * var(--rw) / 3));
+}
+.jr[data-mode='info'] .jr-marker { --mk: var(--jr-info); }
+.jr[data-mode='done'] .jr-marker { --mk: var(--jr-done); }
+.jr-marker::after {
+    content: '';
+    position: absolute; inset: -2px;
+    border-radius: 50%;
+    border: 2px solid var(--mk);
+    opacity: 0;
+}
+
+/* ---- the stages ---- */
+.jr-stages { position: relative; z-index: 1; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+.jr-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.jr-stage.is-done { --mk: var(--jr-done); }
+.jr-stage.is-live { --mk: var(--jr-live-c); }
+.jr-stage.is-info { --mk: var(--jr-info); }
+
+.jr-coin {
+    position: relative;
+    width: var(--coin); height: var(--coin);
+    border-radius: 50%;
+    display: grid; place-items: center;
+    color: var(--text-faint, #94a3b8);
+    background: var(--surface-2, #f1f5f9);
+    /* recessed while the claim has not got here yet */
+    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.22), 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+.jr-coin-lit {
+    position: absolute; inset: 0;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    color: #fff;
+    opacity: 0;
+    background: linear-gradient(160deg, color-mix(in srgb, var(--mk, #10b981) 68%, #fff), var(--mk, #10b981));
+    /* raised: lit top edge, darker bottom edge, a coloured glow and a small contact shadow */
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.55),
+        inset 0 -2px 3px rgba(0, 0, 0, 0.2),
+        0 7px 12px -5px color-mix(in srgb, var(--mk, #10b981) 60%, transparent),
+        0 1px 2px rgba(15, 23, 42, 0.3);
+}
+.jr-stage:not(.is-todo) .jr-coin-lit { opacity: 1; }
+.jr-icon { display: block; }
+
+.jr-label { font-size: 0.72rem; line-height: 1.2; color: var(--text-muted, #64748b); text-align: center; }
+.jr--compact .jr-label { font-size: 0.68rem; }
+.jr-stage.is-live .jr-label,
+.jr-stage.is-info .jr-label,
+.jr[data-mode='done'] .jr-stage:last-child .jr-label { color: var(--text-strong, #0f172a); font-weight: 700; }
+
+:root[data-theme='dark'] .jr-coin { background: rgba(148, 163, 184, 0.12); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.06); }
+:root[data-theme='dark'] .jr-groove { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.06); }
+
+/* ---- the carrier: a sheet of paper that rides the trip (shown only when motion is allowed) ---- */
+.jr-carrier { display: none; }
+
+/* ---- motion ---- */
+@media (prefers-reduced-motion: no-preference) {
+    /* The sheet leads the marker: it lifts off Submitted, arcs over the groove, drops onto the
+       coin it is going to, shrinks into it and is gone. 60% of the loop is the trip itself. */
+    .jr-carrier {
+        display: grid; align-content: start; gap: 2.5px;
+        position: absolute; left: 0; top: 0;
+        width: 17px; height: 22px; margin: -8px 0 0 -8.5px; padding: 4px 3px;
+        border-radius: 3px; background: #fff;
+        box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14), 0 5px 9px -3px rgba(15, 23, 42, 0.35);
+        opacity: 0; pointer-events: none; z-index: 3;
+        transform: translate(calc(var(--n) * var(--rw) / 3), -30px);
+        animation: jr-carry calc(var(--travel, 0ms) / 0.6 + 120ms) var(--ch-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+    }
+    .jr-carrier b { display: block; height: 2px; border-radius: 1px; background: #b8c4d6; }
+    .jr-carrier b:first-child { width: 60%; background: var(--jr-live-c); }
+    @keyframes jr-carry {
+        0% { opacity: 0; transform: translate(calc(var(--from) * var(--rw) / 3), -44px) rotate(-8deg); }
+        10% { opacity: 1; transform: translate(calc(var(--from) * var(--rw) / 3), -30px) rotate(0deg); }
+        34% { opacity: 1; transform: translate(calc((var(--from) + var(--n)) * var(--rw) / 6), -50px) rotate(6deg); }
+        60% { opacity: 1; transform: translate(calc(var(--n) * var(--rw) / 3), -30px) rotate(0deg); }
+        80% { opacity: 1; transform: translate(calc(var(--n) * var(--rw) / 3), -4px) scale(0.55); }
+        100% { opacity: 0; transform: translate(calc(var(--n) * var(--rw) / 3), 2px) scale(0.2); }
+    }
+
+    /* the pulse and burst belong to a pseudo-element, which .ch-anim cannot reach */
+    .jr[data-in='0'] .jr-marker::after { animation-play-state: paused !important; }
+    .jr-marker {
+        animation: jr-travel var(--travel, 0ms) var(--ch-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+    }
+    @keyframes jr-travel { from { transform: translateX(calc(var(--from) * var(--rw) / 3)); } }
+    .jr-fill {
+        animation: jr-fill var(--travel, 0ms) var(--ch-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+    }
+    @keyframes jr-fill { from { transform: scaleX(var(--f0, 0)); } }
+
+    /* a coin lights up as the marker reaches it, with a small pop */
+    .jr-arrive {
+        animation: jr-light 420ms var(--dx-ease-snappy, cubic-bezier(0.34, 1.4, 0.5, 1)) backwards;
+        animation-delay: calc(var(--i, 0) * var(--step, 0ms) * 0.8);
+    }
+    @keyframes jr-light { from { opacity: 0; transform: scale(0.72); } }
+
+    /* waiting: the halo breathes out from the marker */
+    .jr[data-mode='live'] .jr-marker::after,
+    .jr[data-mode='info'] .jr-marker::after {
+        animation: jr-pulse 2.2s ease-out infinite;
+        animation-delay: var(--travel, 0ms);
+    }
+    @keyframes jr-pulse { 0% { opacity: 0.55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.45); } }
+
+    /* approved: one burst when the marker lands on the last coin */
+    .jr[data-mode='done'] .jr-marker::after {
+        animation: jr-burst 800ms ease-out backwards;
+        animation-delay: var(--travel, 0ms);
+    }
+    @keyframes jr-burst { from { opacity: 0.7; transform: scale(0.9); } to { opacity: 0; transform: scale(1.9); } }
+}
+
+/* ============================================================================
+   Approved seal
+   ============================================================================ */
+.seal { position: relative; flex: none; }
+.seal-art { display: block; overflow: visible; transform: rotate(-5deg); }
+.seal-shadow { fill: rgba(15, 23, 42, 0.28); transform-box: fill-box; transform-origin: center; }
+.seal-wave { fill: none; stroke: #22c55e; stroke-width: 3; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.seal-check { stroke-dashoffset: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .seal-art { animation: seal-drop 900ms cubic-bezier(0.3, 0.7, 0.4, 1) backwards; }
+    @keyframes seal-drop {
+        0%   { transform: translateY(-38px) scale(1.55) rotate(-17deg); opacity: 0; }
+        42%  { opacity: 1; }
+        58%  { transform: translateY(0) scale(0.92) rotate(-5deg); }
+        76%  { transform: translateY(0) scale(1.04) rotate(-5deg); }
+        100% { transform: translateY(0) scale(1) rotate(-5deg); opacity: 1; }
+    }
+    /* the contact shadow tightens as the seal comes down */
+    .seal-shadow { animation: seal-shadow 900ms ease-out backwards; }
+    @keyframes seal-shadow { 0% { transform: scale(0.5); opacity: 0.1; } 58% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+    /* a ripple off the impact */
+    .seal-wave { animation: seal-wave 700ms ease-out 520ms backwards; }
+    @keyframes seal-wave { 0% { opacity: 0.65; transform: scale(0.95); } 100% { opacity: 0; transform: scale(1.7); } }
+    /* the check draws itself once the seal has landed */
+    .seal-check { animation: seal-check 380ms ease-out 560ms backwards; }
+    @keyframes seal-check { from { stroke-dashoffset: 1; } }
+}

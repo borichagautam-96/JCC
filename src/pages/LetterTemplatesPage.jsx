@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDate } from '../utils/datetime';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton } from '../components/PageSkeleton';
 
 const LetterTemplatesPage = () => {
     const [templates, setTemplates] = useState([]);
@@ -91,7 +93,7 @@ const LetterTemplatesPage = () => {
     };
 
     const handleDelete = async (id) => {
-        const confirmed = await dialog.confirm('Are you sure you want to delete this template?');
+        const confirmed = await dialog.confirm('Are you sure you want to delete this template?', { title: 'Delete template', confirmLabel: 'Delete template' });
         if (!confirmed) return;
 
         try {
@@ -189,9 +191,7 @@ const LetterTemplatesPage = () => {
 
             {/* Templates Grid */}
             {loading ? (
-                <div style={{ padding: '3rem', textAlign: 'center' }}>
-                    <p>Loading templates...</p>
-                </div>
+                <div className="glass-card"><TableSkeleton rows={4} columns={3} /></div>
             ) : templates.length === 0 ? (
                 <div style={{
                     background: 'var(--surface)',
@@ -357,7 +357,7 @@ const LetterTemplatesPage = () => {
                                 <label style={{ display: 'block', fontWeight: 600, marginBottom: '0.5rem' }}>
                                     Template Type
                                 </label>
-                                <select
+                                <Select
                                     value={formData.template_type}
                                     onChange={(e) => setFormData({ ...formData, template_type: e.target.value })}
                                     style={{
@@ -373,7 +373,7 @@ const LetterTemplatesPage = () => {
                                     <option value="project">Project</option>
                                     <option value="milestone">Milestone</option>
                                     <option value="response">Response</option>
-                                </select>
+                                </Select>
                             </div>
 
                             <div style={{ marginBottom: '1rem' }}>

@@ -20,9 +20,20 @@ services:
       # Left as localhost, those links point at the RECIPIENT'S OWN machine and
       # fail for everyone but you. Use the VM's hostname or IP, including the
       # port, with no trailing slash. For example:
-      #     - APP_BASE_URL=http://vpwdv060-r1:8033
+      #     - APP_BASE_URL=http://10.201.248.252:8033
       #     - APP_BASE_URL=https://jcc.yourcompany.com
-      - APP_BASE_URL=${APP_BASE_URL:-http://localhost:8033}
+      - APP_BASE_URL=${APP_BASE_URL:-http://10.201.248.252:8033}
+
+      # The printing module. Read at server START-UP: when false the printing
+      # routes are never mounted and /api/jobs, /api/rates and /api/annexures
+      # all 404. It has a matching build-time flag, VITE_ENABLE_PRINTING, which
+      # is baked into the bundle by `npm run build` — both must agree, or you
+      # get a visible UI calling a dead API (or a hidden UI over a live one).
+      - ENABLE_PRINTING=${ENABLE_PRINTING:-true}
+
+      # Logistics (stock + dispatch tracking). Same rule as printing: read at
+      # start-up, with a matching build-time flag VITE_ENABLE_LOGISTICS.
+      - ENABLE_LOGISTICS=${ENABLE_LOGISTICS:-true}
     volumes:
       # ── Bind mounts (host folders on the VM) ──────────────────────────────
       # Data lives in ./data and ./uploads next to this file ON THE VM.
@@ -31,6 +42,10 @@ services:
       # copying these folders.
       - ./data:/app/data          # database.db (+ -wal/-shm) — all claim data
       - ./uploads:/app/uploads    # uploaded invoices & voucher attachments
+      # Private files that are only served through the API after a permission check:
+      # Logistics delivery documents and Feedback screenshots. Without this mount they
+      # live inside the container and are deleted every time a new image is deployed.
+      - ./private:/app/server/private
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:8033/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 30s

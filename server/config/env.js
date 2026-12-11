@@ -125,6 +125,9 @@ export const env = {
     // server that forgets the variable hides the module rather than exposing one that is
     // not in service yet.
     printingEnabled: parseBoolean(process.env.ENABLE_PRINTING, false),
+    // Logistics (stock + dispatch tracking). Same convention as printing: OFF unless a
+    // deployment turns it on, and when off the API is never mounted.
+    logisticsEnabled: parseBoolean(process.env.ENABLE_LOGISTICS, false),
     feedbackInAppNotificationsEnabled: parseBoolean(process.env.ENABLE_FEEDBACK_IN_APP_NOTIFICATIONS, false),
     feedbackEmailNotificationsEnabled: parseBoolean(process.env.ENABLE_FEEDBACK_EMAIL_NOTIFICATIONS, false),
     feedbackNotificationRoles: parseRoleList(process.env.FEEDBACK_NOTIFICATION_ROLES, ['admin']),

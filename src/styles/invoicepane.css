@@ -1,0 +1,247 @@
+/* ============================================================================
+   The attached invoice beside the claim form (components/InvoiceBeside.jsx)
+   ----------------------------------------------------------------------------
+   A second column where there is room, a button and a sheet where there is not.
+   Motion is under prefers-reduced-motion: no-preference.
+   ============================================================================ */
+
+.vr-layout-main { min-width: 0; }
+.voucher-page.has-invoice { max-width: 1860px; }
+.vr-layout.has-invoice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(390px, 36%, 660px);
+    column-gap: 1.1rem;
+    align-items: start;
+}
+
+/* Beside the invoice the form is narrower than the window suggests, so its columns follow the
+   room they actually have. */
+.vr-layout.has-invoice .voucher-two-col { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
+.vr-layout.has-invoice .voucher-grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.vr-layout.has-invoice .voucher-grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+
+.ip {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--border, #dbe3ee);
+    border-radius: 14px;
+    background: var(--surface, #fff);
+    box-shadow: 0 22px 44px -28px rgba(15, 23, 42, 0.5);
+}
+.ip.is-docked {
+    position: sticky;
+    top: var(--ip-top, 72px);
+    /* Leaves room for the bar of buttons that appears along the bottom of the form. */
+    height: calc(100vh - var(--ip-top, 72px) - 12px);
+    min-height: 360px;
+}
+/* The floating top navigation sits lower than the usual header. */
+.nav-floating.nav-pos-top .ip.is-docked { top: 156px; height: calc(100vh - 168px); }
+
+.ip-bar {
+    display: flex;
+    flex-wrap: wrap; /* a narrow phone puts the buttons under the name */
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border-bottom: 1px solid var(--border, #dbe3ee);
+}
+.ip-title { flex: 1 1 130px; display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--text-strong, #0f172a); font-size: 0.85rem; font-weight: 700; }
+.ip-title svg { flex: none; color: var(--primary); }
+.ip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip-tools { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.ip .ip-btn {
+    display: inline-grid;
+    place-items: center;
+    min-width: 30px;
+    height: 30px;
+    padding: 0 4px;
+    border: 0 !important;
+    border-radius: 8px;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--text-body, #334155);
+    font-family: inherit;
+    cursor: pointer;
+}
+.ip .ip-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 12%, transparent) !important; }
+.ip .ip-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.ip .ip-btn:disabled { opacity: 0.35; cursor: default; }
+.ip .ip-zoom { min-width: 48px; font-size: 0.76rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.ip-scroll {
+    position: relative; /* highlights are scrolled to relative to this */
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 12px;
+    background: var(--surface-3, #eef2f7);
+}
+.ip-scroll:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ip-scroll.is-zoomed { cursor: grab; }
+.ip-scroll.is-zoomed:active { cursor: grabbing; }
+.ip-page {
+    position: relative; /* the highlights are placed on it */
+    flex: none;
+    max-width: none; /* zoom is allowed to be wider than the panel */
+    margin: 0 auto 12px;
+    border-radius: 4px;
+    background: #fff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14), 0 14px 28px -18px rgba(15, 23, 42, 0.45);
+    user-select: none;
+}
+.ip-page img { display: block; width: 100%; height: auto; border-radius: inherit; }
+/* A highlighter stroke: it tints the paper and leaves the ink readable. */
+.ip-mark {
+    position: absolute;
+    box-sizing: content-box;
+    margin: -2px 0 0 -3px;
+    padding: 2px 3px;
+    border-radius: 3px;
+    background: rgba(250, 204, 21, 0.55);
+    mix-blend-mode: multiply;
+    transform-origin: left center;
+    pointer-events: none;
+}
+.ip-mark.is-target { box-shadow: 0 0 0 2px #d97706; }
+
+.ip-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    padding: 9px 12px;
+    border-top: 1px solid var(--border, #dbe3ee);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--text-body, #334155);
+}
+.ip-note svg { flex: none; margin-top: 1px; }
+.ip-note.is-ok svg { color: var(--stat-emerald, #059669); }
+.ip-note.is-plain svg { color: var(--text-muted, #64748b); }
+.ip-note.is-warn { background: color-mix(in srgb, var(--stat-amber, #d97706) 14%, transparent); }
+.ip-note.is-warn svg { color: var(--stat-amber, #d97706); }
+
+/* Current / New, once a replacement file is picked. */
+.ip-switch { flex: none; display: inline-flex; padding: 2px; margin-left: auto; border-radius: 9px; background: var(--surface-3, #eef2f7); }
+.ip .ip-switch button {
+    margin: 0;
+    padding: 4px 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted, #64748b);
+    font-family: inherit;
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.ip .ip-switch button[aria-pressed='true'] { background: var(--surface, #fff); color: var(--text-strong, #0f172a); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18); }
+.ip .ip-switch button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+/* ---------- The resubmit window with the invoice in it ---------- */
+.rs-view { margin: 0 0 1.1rem; display: inline-flex; align-items: center; gap: 6px; }
+.voucher-modal.voucher-modal-md.rs-wide {
+    display: grid;
+    grid-template-columns: minmax(0, 540px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    max-width: 1180px;
+    height: 90vh;
+    padding: 0;
+    overflow: hidden;
+}
+.rs-wide > .rs-form { overflow-y: auto; overscroll-behavior: contain; padding: 1.6rem; }
+.rs-wide > .rs-pane { height: 100%; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+
+/* Wider than the panel: start at the left edge, so none of it is out of reach. */
+.ip-scroll.is-zoomed .ip-page { margin-left: 0; }
+.ip-page:last-of-type { margin-bottom: 0; }
+.ip-wait {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 48px 20px;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--text-muted, #64748b);
+}
+.ip-sheet { width: 62px; height: 80px; border-radius: 6px; background: #fff; border: 1px solid var(--border, #dbe3ee); }
+.ip-more { margin: 10px 0 0; text-align: center; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+
+/* ---------- Where there is no room for a column ---------- */
+.ip-fab {
+    position: fixed;
+    z-index: 40;
+    right: 14px;
+    bottom: 96px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 15px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 12px 24px -10px rgba(15, 23, 42, 0.6);
+}
+.ip-fab:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+@media (max-width: 767px) {
+    /* Above both bars at the bottom of a phone: the menu and the form's own buttons. */
+    .ip-fab { bottom: 212px; }
+}
+.app-modal-backdrop.ip-backdrop { display: flex; align-items: stretch; justify-content: flex-end; padding: 0; z-index: 1300; }
+.ip.is-sheet { width: min(640px, 100%); height: 100%; height: 100dvh; border: 0; border-radius: 14px 0 0 14px; }
+.ip.is-sheet .ip-btn { min-width: 36px; height: 36px; }
+@media (max-width: 767px) {
+    .ip.is-sheet { width: 100%; border-radius: 0; }
+}
+
+/* The blank sheet in flight from the upload box. */
+.ip-flight {
+    position: fixed;
+    z-index: 1250;
+    transform-origin: top left;
+    pointer-events: none;
+    border-radius: 14px;
+    border: 2px solid var(--primary);
+    background:
+        repeating-linear-gradient(180deg, transparent 0 34px, rgba(100, 116, 139, 0.18) 34px 42px),
+        #fff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ip-mark { animation: ip-stroke 520ms var(--dx-ease-out, ease-out) 120ms backwards; }
+    @keyframes ip-stroke { from { transform: scaleX(0); } }
+    .rs-pane { animation: rs-pane-in 480ms var(--dx-ease-out, ease-out) 180ms backwards; }
+    @keyframes rs-pane-in { from { opacity: 0; transform: translateX(-40px); } }
+    .voucher-modal > .rs-form > .voucher-modal-header { animation: mdl-rise 360ms 90ms var(--dx-ease-out, ease-out) backwards; }
+    .ip.is-docked { animation: ip-in 460ms 220ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes ip-in { from { opacity: 0; transform: translateX(22px); } }
+    .ip.is-sheet { animation: ip-sheet-in 360ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes ip-sheet-in { from { transform: translateX(100%); } }
+    .ip-page { animation: ip-page-in 420ms var(--dx-ease-out, ease-out) backwards; transition: width 220ms ease-out; }
+    @keyframes ip-page-in { from { opacity: 0; transform: translateY(14px); } }
+    .ip-sheet { animation: ip-bob 1.1s ease-in-out infinite alternate; }
+    @keyframes ip-bob { to { transform: translateY(-7px); } }
+    .ip-fab { animation: ip-fab-in 380ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes ip-fab-in { from { opacity: 0; transform: translateY(14px); } }
+    /* Pointed at from the upload box when it is already open. */
+    .ip.is-docked.is-called { animation: ip-called 900ms ease-out; }
+    @keyframes ip-called {
+        0%, 100% { box-shadow: 0 22px 44px -28px rgba(15, 23, 42, 0.5); }
+        30% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 55%, transparent); }
+    }
+}
+
+/* The "View" link next to the attached file. */
+.filedrop-file-actions .filedrop-link { display: inline-flex; align-items: center; gap: 5px; }

@@ -2,6 +2,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDateTime } from '../utils/datetime';
+import PageSkeleton from '../components/PageSkeleton';
+import PageHero from '../components/PageHero';
+import EmptyState from '../components/EmptyState';
+import { Cog } from 'lucide-react';
 
 const STATUS_LABEL = {
     accepted: { cls: 'bg-sky-100 text-sky-800', label: 'Available — pick up' },
@@ -378,18 +382,18 @@ const PrintOperatorPage = () => {
     };
 
     if (loading) {
-        return <div className="flex items-center justify-center" style={{ minHeight: '80vh' }}><div className="spinner"></div></div>;
+        return <PageSkeleton table rows={6} columns={6} />;
     }
 
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header">
-                    <div>
-                        <h1 className="page-title">Printer Operator</h1>
-                        <p className="page-subtitle">Your assigned print jobs — execution and finishing</p>
-                    </div>
-                </div>
+                <PageHero icon={Cog} title="Printer Operator" sub="Your assigned print jobs — execution and finishing"
+                    stats={[
+                        { label: 'Assigned', value: jobs.length },
+                        { label: 'Printing', value: jobs.filter((j) => j.status === 'printing').length, tone: 'good' },
+                        { label: 'Paused', value: jobs.filter((j) => j.status === 'paused').length, tone: jobs.some((j) => j.status === 'paused') ? 'warn' : undefined },
+                    ]} />
 
                 <div className="glass-card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                     <input className="input-field premium-search-field" style={{ flex: '1 1 260px' }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search job no or requestor…" />
@@ -407,7 +411,9 @@ const PrintOperatorPage = () => {
                                     const q = search.trim().toLowerCase();
                                     const filtered = q ? jobs.filter((j) => [(j.job_number || ''), (j.request_id || ''), (j.requestor_name || '')].some((v) => v.toLowerCase().includes(q))) : jobs;
                                     return filtered.length === 0 ? (
-                                    <tr><td colSpan="6" className="text-center" style={{ color: '#999', padding: '2rem' }}>{jobs.length === 0 ? 'No jobs assigned to you.' : 'No jobs match your search.'}</td></tr>
+                                    <tr><td colSpan="6">{jobs.length === 0
+                                        ? <EmptyState icon="inbox" title="No jobs assigned to you" hint="New jobs appear here as soon as the coordinator assigns them." />
+                                        : <EmptyState icon="search" title="No jobs match your search" />}</td></tr>
                                 ) : filtered.map((job) => {
                                     const b = STATUS_LABEL[job.status] || { cls: 'bg-slate-100 text-slate-700', label: job.status };
                                     const canFinish = job.status === 'printing' || job.status === 'paused';

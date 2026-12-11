@@ -304,6 +304,9 @@ router.get('/', authenticateToken, authorizeRoles(['admin']), (req, res) => {
             'is_printer_operator',
             'is_printer_coordinator',
             'is_rate_approver',
+            'is_logistics_manager',
+            'is_logistics_receiver',
+            'logistics_roles',
             'location_id',
         ];
 
@@ -349,7 +352,7 @@ router.get('/me', authenticateToken, (req, res) => {
     try {
         const user = db.prepare(`
             SELECT u.id, u.ps_number, u.name, u.email, u.role, u.manager_id, u.profile_completed,
-                   u.is_printer_operator, u.is_printer_coordinator, u.is_rate_approver, u.location_id,
+                   u.is_printer_operator, u.is_printer_coordinator, u.is_rate_approver, u.is_logistics_manager, u.is_logistics_receiver, u.logistics_roles, u.location_id,
                    m.name as manager_name, l.name as location_name
             FROM users u
             LEFT JOIN users m ON u.manager_id = m.id
@@ -371,6 +374,9 @@ router.get('/me', authenticateToken, (req, res) => {
             is_printer_operator: Number(user.is_printer_operator || 0),
             is_printer_coordinator: Number(user.is_printer_coordinator || 0),
             is_rate_approver: Number(user.is_rate_approver || 0),
+            is_logistics_manager: Number(user.is_logistics_manager || 0),
+            is_logistics_receiver: Number(user.is_logistics_receiver || 0),
+            logistics_roles: user.logistics_roles || '',
             location_id: user.location_id || null,
             location_name: user.location_name || null,
             manager_id: user.manager_id,
@@ -932,6 +938,69 @@ router.post('/:id/printer-coordinator', authenticateToken, authorizeRoles(['admi
     } catch (error) {
         console.error('Error updating printing coordinator flag:', error);
         res.status(500).json({ error: 'Failed to update printing coordinator flag' });
+    }
+});
+
+// Toggle whether a user is a Logistics Manager (stock + dispatch module).
+router.post('/:id/logistics-manager', authenticateToken, authorizeRoles(['admin']), (req, res) => {
+    try {
+        const userId = req.params.id;
+        const enabled = req.body?.enabled ? 1 : 0;
+        const user = db.prepare('SELECT id, name FROM users WHERE id = ?').get(userId);
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        db.prepare('UPDATE users SET is_logistics_manager = ? WHERE id = ?').run(enabled, userId);
+        res.json({ message: `${user.name} is ${enabled ? 'now' : 'no longer'} a logistics manager`, is_logistics_manager: enabled });
+    } catch (error) {
+        console.error('Error updating logistics manager flag:', error);
+        res.status(500).json({ error: 'Failed to update logistics manager flag' });
+    }
+});
+
+// Toggle whether a user is a site-level Logistics Receiver. They act only for their own
+// location, so one without a location set is refused rather than silently useless.
+router.post('/:id/logistics-receiver', authenticateToken, authorizeRoles(['admin']), (req, res) => {
+    try {
+        const userId = req.params.id;
+        const enabled = req.body?.enabled ? 1 : 0;
+        const user = db.prepare('SELECT id, name, location_id FROM users WHERE id = ?').get(userId);
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        if (enabled && !user.location_id) {
+            return res.status(400).json({ error: `${user.name} has no location. Set their location first — a receiver acts only for their own site.` });
+        }
+        db.prepare('UPDATE users SET is_logistics_receiver = ? WHERE id = ?').run(enabled, userId);
+        res.json({ message: `${user.name} is ${enabled ? 'now' : 'no longer'} a logistics receiver`, is_logistics_receiver: enabled });
+    } catch (error) {
+        console.error('Error updating logistics receiver flag:', error);
+        res.status(500).json({ error: 'Failed to update logistics receiver flag' });
+    }
+});
+
+// Extra logistics roles beyond manager / receiver: approver, auditor (read-only) and requester (a
+// department user who raises material requests for their own location).
+const LOGISTICS_ROLES = ['approver', 'auditor', 'requester'];
+router.post('/:id/logistics-roles', authenticateToken, authorizeRoles(['admin']), (req, res) => {
+    try {
+        const userId = req.params.id;
+        const wanted = Array.isArray(req.body?.roles) ? [...new Set(req.body.roles.map((r) => String(r).toLowerCase()))] : [];
+        if (wanted.some((r) => !LOGISTICS_ROLES.includes(r))) {
+            return res.status(400).json({ error: 'Unknown logistics role' });
+        }
+        const user = db.prepare('SELECT id, name, location_id FROM users WHERE id = ? AND deleted_at IS NULL').get(userId);
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        if (wanted.includes('requester') && !user.location_id) {
+            return res.status(400).json({ error: `${user.name} has no location. Set their location first — a requester asks for material for their own site.` });
+        }
+        db.prepare('UPDATE users SET logistics_roles = ? WHERE id = ?').run(wanted.join(',') || null, userId);
+        res.json({ message: `Logistics roles updated for ${user.name}`, logistics_roles: wanted.join(',') });
+    } catch (error) {
+        console.error('Error updating logistics roles:', error);
+        res.status(500).json({ error: 'Failed to update logistics roles' });
     }
 });
 

@@ -4,6 +4,21 @@ import { useDialog } from '../components/DialogProvider';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { DEPARTMENT_CODES } from '../constants/departments';
 import '../voucher-styles.css';
+import Select from '../components/Select';
+import FormProgress from '../components/FormProgress';
+import PageHero from '../components/PageHero';
+import Collapse from '../components/Collapse';
+import { SectionHead } from '../components/ClaimFormParts';
+import { FilePlus2 } from 'lucide-react';
+
+// The last recipient used, so a repeat job is one click instead of retyping a name, number and address.
+const LAST_RECIPIENT_KEY = 'infloai-last-recipient';
+const readLastRecipient = () => {
+    try {
+        const v = JSON.parse(localStorage.getItem(LAST_RECIPIENT_KEY) || 'null');
+        return v && v.recipient_name ? v : null;
+    } catch { return null; }
+};
 
 // Request Information option lists (can be moved to master data later).
 // Department codes come from the shared list — the second one was 3988 here, a typo
@@ -66,6 +81,11 @@ const emptyDoc = () => ({
     remarks: '',
 });
 
+// The bottom bar mirrors this button (it clicks the real one).
+const JOB_FORM_ACTIONS = [
+    { label: 'Next: Add Documents →', selector: '[data-fp-action="next"]', primary: true },
+];
+
 const JobCreationPage = () => {
     const { user, getToken } = useAuth();
     const dialog = useDialog();
@@ -93,6 +113,7 @@ const JobCreationPage = () => {
     const isCorrection = editingStatus === 'returned' || editingStatus === 'recalled';
     const [saving, setSaving] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const formRef = useRef(null);
 
     // What the rate master can actually price. Until it loads (or if no card is in
     // force) the fallback lists apply, so the form is never empty.
@@ -203,6 +224,9 @@ const JobCreationPage = () => {
         location_id: user?.location_id ? String(user.location_id) : '',
     });
 
+    const [showOpt, setShowOpt] = useState(false);
+    const optOpen = showOpt || !!(form1.shipset_batch || form1.edc || form1.remarks);
+    const [lastRecipient] = useState(readLastRecipient);
     const [debitCodes, setDebitCodes] = useState([]);
     const [projectOptions, setProjectOptions] = useState([]);
     const [locations, setLocations] = useState([]);
@@ -464,6 +488,11 @@ const JobCreationPage = () => {
                 setJobId(data.id);
                 setRequestId(data.request_id);
             }
+            try {
+                localStorage.setItem(LAST_RECIPIENT_KEY, JSON.stringify({
+                    recipient_name: form1.recipient_name, recipient_contact: form1.recipient_contact, recipient_address: form1.recipient_address,
+                }));
+            } catch { /* private mode: the shortcut just won't be offered */ }
             await loadDocuments(jobId || data.id);
             setStep(2);
         } catch (e) {
@@ -670,6 +699,7 @@ const JobCreationPage = () => {
             await dialog.alert(`Request submitted as ${data.job_number}. It is now pending coordinator verification.`, {
                 title: 'Submitted',
                 variant: 'success',
+                modal: true, // carries the job number — keep it on screen until acknowledged
             });
             navigate('/job-history');
         } catch (e) {
@@ -682,46 +712,27 @@ const JobCreationPage = () => {
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header">
-                    <div>
-                        <h1 className="page-title">
-                            {isCorrection ? 'Edit Printing Request' : 'Create Printing Job'}
-                        </h1>
-                        <p className="page-subtitle">
-                            {isCorrection
-                                ? `${requestId} · correcting a ${editingStatus === 'returned' ? 'returned' : 'recalled'} request`
-                                : requestId ? `Request ${requestId}` : 'Raise a new printing request'}
-                            {' · '}Step {step} of 2
-                        </p>
-                    </div>
-                </div>
+                <PageHero icon={FilePlus2}
+                    title={isCorrection ? 'Edit Printing Request' : 'Create Printing Job'}
+                    sub={`${isCorrection
+                        ? `${requestId} · correcting a ${editingStatus === 'returned' ? 'returned' : 'recalled'} request`
+                        : requestId ? `Request ${requestId}` : 'Raise a new printing request'} · Step ${step} of 2`} />
 
                 {/* Stepper */}
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
+                <ol className="pt-steps" aria-label="Progress">
                     {['Request Information', 'Documents'].map((label, i) => (
-                        <div
-                            key={label}
-                            style={{
-                                flex: 1,
-                                padding: '0.6rem 0.9rem',
-                                borderRadius: '10px',
-                                fontWeight: 600,
-                                fontSize: '0.9rem',
-                                textAlign: 'center',
-                                background: step === i + 1 ? '#1E3A5F' : '#EEF2F7',
-                                color: step === i + 1 ? '#fff' : '#64748B',
-                            }}
-                        >
-                            {i + 1}. {label}
-                        </div>
+                        <li key={label} className={`pt-step${step === i + 1 ? ' is-current' : ''}${step > i + 1 ? ' is-done' : ''}`} aria-current={step === i + 1 ? 'step' : undefined}>
+                            <span className="pt-step-n">{step > i + 1 ? '✓' : i + 1}</span>{label}
+                        </li>
                     ))}
-                </div>
+                </ol>
 
                 {step === 1 && (
-                    <>
+                    <div ref={formRef}>
+                        <FormProgress rootRef={formRef} sectionSelector=".glass-card:has(> .vr-head), .glass-card:has(> h3)" actions={JOB_FORM_ACTIONS} watchKey={step} />
                         {/* ── Section 1: Initiator Details ── */}
                         <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
-                            <h3 style={{ marginTop: 0, color: 'var(--text-strong)' }}>1. Initiator Details</h3>
+                            <SectionHead n={1} title="Initiator Details" hint="Who is raising this and what it is for" />
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
                                 <div className="input-group">
                                     <label className="input-label">Request Date</label>
@@ -737,10 +748,10 @@ const JobCreationPage = () => {
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Department Code <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="department_code" value={form1.department_code} onChange={handleForm1}>
+                                    <Select className="input-field" name="department_code" value={form1.department_code} onChange={handleForm1}>
                                         <option value="">Select…</option>
                                         {DEPARTMENT_CODES.map((c) => <option key={c} value={c}>{c}</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Project Debit Code <span style={{ color: '#DC2626' }}>*</span></label>
@@ -761,15 +772,11 @@ const JobCreationPage = () => {
                                     <input className="input-field" name="dt_number" value={form1.dt_number} onChange={handleForm1} />
                                 </div>
                                 <div className="input-group">
-                                    <label className="input-label">Shipset / Batch Number</label>
-                                    <input className="input-field" name="shipset_batch" value={form1.shipset_batch} onChange={handleForm1} />
-                                </div>
-                                <div className="input-group">
                                     <label className="input-label">Classification of Document <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="classification" value={form1.classification} onChange={handleForm1}>
+                                    <Select className="input-field" name="classification" value={form1.classification} onChange={handleForm1}>
                                         <option value="">Select…</option>
                                         {CLASSIFICATIONS.map((c) => <option key={c} value={c}>{c}</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Number of Pages <span style={{ color: '#DC2626' }}>*</span></label>
@@ -780,26 +787,43 @@ const JobCreationPage = () => {
                                     <input className="input-field" name="lead_name" value={form1.lead_name} onChange={handleForm1} placeholder="Team lead name" />
                                 </div>
                                 <div className="input-group">
-                                    <label className="input-label">EDC</label>
-                                    <input className="input-field" name="edc" value={form1.edc} onChange={handleForm1} />
-                                </div>
-                                <div className="input-group">
                                     <label className="input-label">Location / Site <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="location_id" value={form1.location_id} onChange={handleForm1}>
+                                    <Select className="input-field" name="location_id" value={form1.location_id} onChange={handleForm1}>
                                         <option value="">Select site…</option>
                                         {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                                    </select>
+                                    </Select>
+                                </div>
+                            </div>
+                            <button type="button" className="pt-opt-toggle" aria-expanded={optOpen} onClick={() => setShowOpt((v) => !v)}>
+                                {optOpen ? '− Hide optional details' : '+ Optional details (batch, EDC, remarks)'}
+                            </button>
+                            <Collapse open={optOpen}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+                                <div className="input-group">
+                                    <label className="input-label">Shipset / Batch Number</label>
+                                    <input className="input-field" name="shipset_batch" value={form1.shipset_batch} onChange={handleForm1} />
+                                </div>
+                                <div className="input-group">
+                                    <label className="input-label">EDC</label>
+                                    <input className="input-field" name="edc" value={form1.edc} onChange={handleForm1} />
                                 </div>
                                 <div className="input-group" style={{ gridColumn: '1 / -1' }}>
                                     <label className="input-label">Remarks</label>
                                     <textarea className="input-field" name="remarks" rows="2" value={form1.remarks} onChange={handleForm1} style={{ resize: 'vertical' }} />
                                 </div>
-                            </div>
+                                </div>
+                            </Collapse>
                         </div>
 
                         {/* ── Section 2: Recipient Details ── */}
                         <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
-                            <h3 style={{ marginTop: 0, color: 'var(--text-strong)' }}>2. Recipient Details</h3>
+                            <SectionHead n={2} title="Recipient Details" hint="Who the printed copies go to" />
+                            {lastRecipient && !form1.recipient_name && !form1.recipient_contact && !form1.recipient_address && (
+                                <button type="button" className="pt-chip" style={{ marginBottom: '0.9rem' }}
+                                        onClick={() => setForm1((f) => ({ ...f, ...lastRecipient }))}>
+                                    ↺ Use last recipient — {lastRecipient.recipient_name}
+                                </button>
+                            )}
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
                                 <div className="input-group">
                                     <label className="input-label">Recipient Name <span style={{ color: '#DC2626' }}>*</span></label>
@@ -818,38 +842,38 @@ const JobCreationPage = () => {
 
                         {/* ── Section 3: Printing Requirement Details ── */}
                         <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
-                            <h3 style={{ marginTop: 0, color: 'var(--text-strong)' }}>3. Printing Requirement Details</h3>
+                            <SectionHead n={3} title="Printing Requirement Details" hint="What needs to be printed and how it is cleared" />
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
                                 <div className="input-group">
                                     <label className="input-label">VL Review <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="vl_review" value={form1.vl_review} onChange={handleForm1}>
+                                    <Select className="input-field" name="vl_review" value={form1.vl_review} onChange={handleForm1}>
                                         <option value="">Select…</option>
                                         {VL_REVIEWS.map((v) => <option key={v} value={v}>{v}</option>)}
-                                    </select>
+                                    </Select>
                                     {form1.vl_review === 'Not Cleared' && (
                                         <small style={{ color: '#B45309' }}>⚠ VL Review not cleared — DRP Remarks required.</small>
                                     )}
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Purpose for Printing <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="purpose" value={form1.purpose} onChange={handleForm1}>
+                                    <Select className="input-field" name="purpose" value={form1.purpose} onChange={handleForm1}>
                                         <option value="">Select…</option>
                                         {PURPOSES.map((p) => <option key={p} value={p}>{p}</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Pre-Printing Checklist <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="pre_printing_checklist" value={form1.pre_printing_checklist} onChange={handleForm1}>
+                                    <Select className="input-field" name="pre_printing_checklist" value={form1.pre_printing_checklist} onChange={handleForm1}>
                                         <option value="">Select…</option>
                                         {YES_NO.map((v) => <option key={v} value={v}>{v}</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                                 <div className="input-group">
                                     <label className="input-label">Printing Request Form Available <span style={{ color: '#DC2626' }}>*</span></label>
-                                    <select className="input-field" name="printing_form_available" value={form1.printing_form_available} onChange={handleForm1}>
+                                    <Select className="input-field" name="printing_form_available" value={form1.printing_form_available} onChange={handleForm1}>
                                         <option value="">Select…</option>
                                         {YES_NO.map((v) => <option key={v} value={v}>{v}</option>)}
-                                    </select>
+                                    </Select>
                                 </div>
                                 {/* Stop the run after one set so the requestor can check the
                                     physical copy before the rest is printed. Opt-in per job:
@@ -883,11 +907,11 @@ const JobCreationPage = () => {
 
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.5rem' }}>
                             <button className="btn btn-outline" onClick={() => navigate('/job-history')}>Cancel</button>
-                            <button className="btn btn-primary" onClick={goToDocuments} disabled={saving}>
+                            <button className="btn btn-primary" data-fp-action="next" onClick={goToDocuments} disabled={saving}>
                                 {saving ? 'Saving…' : 'Next: Add Documents →'}
                             </button>
                         </div>
-                    </>
+                    </div>
                 )}
 
                 {step === 2 && (
@@ -1008,21 +1032,21 @@ const JobCreationPage = () => {
                                         </div>
                                         <div className="input-group">
                                             <label className="input-label">Print Side</label>
-                                            <select className="input-field" name="print_side" value={e.print_side} onChange={on}>
+                                            <Select className="input-field" name="print_side" value={e.print_side} onChange={on}>
                                                 {PRINT_SIDES.map((o) => <option key={o} value={o}>{o}</option>)}
-                                            </select>
+                                            </Select>
                                         </div>
                                         <div className="input-group">
                                             <label className="input-label">Paper Size</label>
-                                            <select className="input-field" name="paper_size" value={e.paper_size} onChange={on}>
+                                            <Select className="input-field" name="paper_size" value={e.paper_size} onChange={on}>
                                                 {withLegacy(paperSizes, e.paper_size).map((o) => <option key={o} value={o}>{o}</option>)}
-                                            </select>
+                                            </Select>
                                         </div>
                                         <div className="input-group">
                                             <label className="input-label">Paper GSM</label>
-                                            <select className="input-field" name="paper_gsm" value={e.paper_gsm} onChange={on}>
+                                            <Select className="input-field" name="paper_gsm" value={e.paper_gsm} onChange={on}>
                                                 {withLegacy(gsmOptionsFor(e), e.paper_gsm).map((o) => <option key={o} value={o}>{o}</option>)}
-                                            </select>
+                                            </Select>
                                             {/* The list is filtered by size AND colour, so say what the other
                                                 mode would add. A short list otherwise reads as missing data. */}
                                             {gsmElsewhereFor(e).length > 0 && (
@@ -1034,23 +1058,23 @@ const JobCreationPage = () => {
                                         </div>
                                         <div className="input-group">
                                             <label className="input-label">Colour / B&amp;W</label>
-                                            <select className="input-field" name="color_mode" value={e.color_mode} onChange={on}>
+                                            <Select className="input-field" name="color_mode" value={e.color_mode} onChange={on}>
                                                 {COLOR_MODES.map((o) => <option key={o} value={o}>{o}</option>)}
-                                            </select>
+                                            </Select>
                                         </div>
                                         <div className="input-group">
                                             <label className="input-label">Binding Type</label>
-                                            <select className="input-field" name="binding_type" value={e.binding_type} onChange={on}>
+                                            <Select className="input-field" name="binding_type" value={e.binding_type} onChange={on}>
                                                 {withLegacy(bindingTypes, e.binding_type).map((o) => <option key={o} value={o}>{o}</option>)}
-                                            </select>
+                                            </Select>
                                         </div>
                                         {variantsForBinding(e.binding_type).length > 0 && (
                                             <div className="input-group">
                                                 <label className="input-label">{e.binding_type} Size *</label>
-                                                <select className="input-field" name="binding_variant" value={e.binding_variant || ''} onChange={on}>
+                                                <Select className="input-field" name="binding_variant" value={e.binding_variant || ''} onChange={on}>
                                                     <option value="">Select…</option>
                                                     {variantsForBinding(e.binding_type).map((o) => <option key={o} value={o}>{o}</option>)}
-                                                </select>
+                                                </Select>
                                             </div>
                                         )}
                                         {showsField('cover_page') && (
@@ -1112,7 +1136,7 @@ const JobCreationPage = () => {
                                                             {picked && (
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', paddingLeft: '1.5rem', paddingBottom: '0.35rem' }}>
                                                                     {svc.options.length > 1 && (
-                                                                        <select
+                                                                        <Select
                                                                             className="input-field"
                                                                             style={{ width: 'auto', minWidth: '9rem', padding: '0.3rem 0.5rem', fontSize: '0.82rem' }}
                                                                             value={JSON.stringify([picked.size, picked.gsm, picked.colour, picked.variant])}
@@ -1126,7 +1150,7 @@ const JobCreationPage = () => {
                                                                                     {o.label}
                                                                                 </option>
                                                                             ))}
-                                                                        </select>
+                                                                        </Select>
                                                                     )}
                                                                     <input
                                                                         className="input-field"

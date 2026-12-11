@@ -11,3 +11,10 @@ build
 .vscode
 *.md
 !README.md
+# Private runtime files (uploaded at run time, mounted as a volume in production)
+server/private
+*.bak
+*.pre-*
+
+# Sample and debug PDFs hold real claim data; keep them out of the image
+server/*.pdf

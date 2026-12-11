@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { ShieldCheck } from 'lucide-react';
+import ApprovalReview from '../components/ApprovalReview';
+import DownloadButton from '../components/DownloadButton';
+import { attachmentName } from '../utils/attachmentName';
+import { DecisionStamp } from '../components/DecisionOverlays';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDate } from '../utils/datetime';
+import Select from '../components/Select';
 
 const CoordinatorPage = () => {
     const [invoices, setInvoices] = useState([]);
@@ -14,8 +20,6 @@ const CoordinatorPage = () => {
     const [pdfFullScreen, setPdfFullScreen] = useState(false); // Full-screen document viewer
     const [infoModal, setInfoModal] = useState(null); // Request-info modal { id, jccId }
     const [infoNote, setInfoNote] = useState('');
-    const [rejectModal, setRejectModal] = useState(null); // Reject modal { mode:'single'|'bulk', id?, ids?, label }
-    const [rejectNote, setRejectNote] = useState('');
     const [isApproving, setIsApproving] = useState(false); // Guard against double-click / concurrent requests
     const [selectedIds, setSelectedIds] = useState([]); // Bulk selection of pending claims
     const [bulkBusy, setBulkBusy] = useState(false);
@@ -23,6 +27,9 @@ const CoordinatorPage = () => {
     // confirmation. Neither is read by any approval logic.
     const [approvingId, setApprovingId] = useState(null);
     const [approvedLabel, setApprovedLabel] = useState(null);
+    // The approved seal / rejected stamp card shown after a decision lands (see DecisionOverlays).
+    const [decision, setDecision] = useState(null);
+    const showDecision = (config) => new Promise((resolve) => setDecision({ ...config, resolve }));
     const [jccData, setJccData] = useState({
         description: '',
         category: '',
@@ -39,15 +46,77 @@ const CoordinatorPage = () => {
         setSelectedIds(prev => prev.length === vouchers.length ? [] : vouchers.map(v => v.id));
     };
 
+const amountOf = (v) => `₹${(Number.parseFloat(v?.gross_amount || v?.basic_amount || 0) || 0).toLocaleString('en-IN')}`;
+
+    // What an approver is told before approving: which claim, and what happens next.
+    const askApprove = (voucher, label, { comment = true } = {}) => dialog.ask({
+        tone: 'success',
+        icon: 'check',
+        title: 'Approve claim',
+        message: 'Approve this claim?',
+        summary: { title: label, subtitle: voucher?.supplier, meta: amountOf(voucher) },
+        note: voucher?.status === 'pending_approval_1'
+            ? `After you approve, it goes to ${voucher?.approver2_name || 'the final approver'} for final approval.`
+            : 'This is the final approval: the claim is then fully approved and the buyer is notified.',
+        ...(comment ? { reasonLabel: 'Comment', reasonPlaceholder: 'Add a comment for the claimant (optional)…' } : {}),
+        confirmLabel: 'Approve claim',
+    });
+
+    // Rejecting needs a reason the claimant will see. One popup, one or many claims.
+    const askReject = async (target) => {
+        const bulk = target.mode === 'bulk';
+        const count = bulk ? target.ids.length : 1;
+        const answer = await dialog.ask({
+            tone: 'danger',
+            icon: 'x',
+            title: bulk ? `Reject ${count} claims` : 'Reject claim',
+            message: bulk ? 'Give one reason for all of them. Each claimant will see it.' : 'Give a reason. The claimant will see it and can correct and resubmit.',
+            summary: bulk
+                ? { title: `${count} claims selected` }
+                : { title: target.label, subtitle: target.voucher?.supplier, meta: amountOf(target.voucher) },
+            reasons: ['Wrong amount', 'Missing or wrong invoice', 'Wrong PO or project', 'Duplicate claim', 'Other'],
+            reasonLabel: 'Reason',
+            reasonRequired: true,
+            reasonPlaceholder: "e.g. Amount doesn't match the invoice…",
+            confirmLabel: bulk ? `Reject ${count} claims` : 'Reject claim',
+        });
+        if (!answer) return;
+        if (!bulk) { handleRejectVoucher(target.id, answer.reason); return; }
+        setBulkBusy(true);
+        try {
+            const res = await fetch(`/api/jcc/bulk-reject`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() },
+                body: JSON.stringify({ ids: target.ids, remark: answer.reason }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Bulk reject failed');
+            setSelectedIds([]);
+            await dialog.alert(data.message || `Rejected ${count} claim(s).`);
+            fetchPendingData();
+        } catch (err) {
+            console.error('Bulk reject error:', err);
+            await dialog.alert(err.message || 'Failed to bulk reject.');
+        } finally {
+            setBulkBusy(false);
+        }
+    };
+
     const runBulk = async (mode /* 'approve' | 'reject' */) => {
         if (selectedIds.length === 0) return;
-        // Reject needs a reason → open the styled modal instead of a native prompt
         if (mode === 'reject') {
-            setRejectNote('');
-            setRejectModal({ mode: 'bulk', ids: [...selectedIds], label: `${selectedIds.length} claim(s)` });
+            await askReject({ mode: 'bulk', ids: [...selectedIds] });
             return;
         }
-        const ok = await dialog.confirm(`Approve ${selectedIds.length} selected claim(s)?`, { title: 'Bulk Approve' });
+        const ok = await dialog.ask({
+            tone: 'success',
+            icon: 'check',
+            title: 'Approve claims',
+            message: 'Approve all the selected claims?',
+            summary: { title: `${selectedIds.length} claim${selectedIds.length === 1 ? '' : 's'} selected` },
+            note: 'Each one moves on to its next step, or is fully approved if you are its final approver.',
+            confirmLabel: `Approve ${selectedIds.length} claim${selectedIds.length === 1 ? '' : 's'}`,
+        });
         if (!ok) return;
         setBulkBusy(true);
         try {
@@ -64,38 +133,6 @@ const CoordinatorPage = () => {
         } catch (err) {
             console.error('Bulk approve error:', err);
             await dialog.alert(err.message || 'Failed to bulk approve.');
-        } finally {
-            setBulkBusy(false);
-        }
-    };
-
-    // Submit a rejection (single or bulk) from the styled Reject modal
-    const submitReject = async () => {
-        if (!rejectModal) return;
-        if (!String(rejectNote).trim()) { await dialog.alert('A remark is required to reject.'); return; }
-        if (rejectModal.mode === 'single') {
-            setRejectModal(null);
-            handleRejectVoucher(rejectModal.id, rejectNote);
-            return;
-        }
-        // bulk
-        setBulkBusy(true);
-        try {
-            const ids = rejectModal.ids;
-            const res = await fetch(`/api/jcc/bulk-reject`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() },
-                body: JSON.stringify({ ids, remark: rejectNote }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Bulk reject failed');
-            setSelectedIds([]);
-            setRejectModal(null);
-            await dialog.alert(data.message || `Rejected ${ids.length} claim(s).`);
-            fetchPendingData();
-        } catch (err) {
-            console.error('Bulk reject error:', err);
-            await dialog.alert(err.message || 'Failed to bulk reject.');
         } finally {
             setBulkBusy(false);
         }
@@ -215,7 +252,7 @@ const CoordinatorPage = () => {
     };
 
     const handleReject = async (invoiceId) => {
-        const confirmed = await dialog.confirm('Are you sure you want to reject this invoice?');
+        const confirmed = await dialog.confirm('Are you sure you want to reject this invoice?', { title: 'Reject invoice', confirmLabel: 'Reject invoice' });
         if (!confirmed) return;
 
         try {
@@ -240,13 +277,15 @@ const CoordinatorPage = () => {
     // a row vanish has no way to tell a success from a silent failure.
     const showApprovedDialog = async (label, result) => {
         const finished = result?.level === 2;
-        await dialog.alert(
-            finished
-                ? `${label} is now fully approved.\n\n`
-                  + 'The claimant and the buyer have been notified, and the JCC PDF has been sent to the buyer.'
-                : `${label} has been approved.\n\n`
-                  + `It has moved to ${result?.nextApprover || 'the final approver'} for final approval.`,
-            { title: finished ? 'Fully approved' : 'Approved', variant: 'success' });
+        await showDecision({
+            kind: 'approved',
+            level: finished ? 2 : 1,
+            claim: label,
+            heading: finished ? 'Fully approved' : 'Approved',
+            lines: finished
+                ? ['The claimant and the buyer have been notified, and the JCC PDF has been sent to the buyer.']
+                : [`It has moved to ${result?.nextApprover || 'the final approver'} for final approval.`],
+        });
     };
 
     const handleApproveVoucher = async (voucherId, remarkOverride) => {
@@ -276,7 +315,7 @@ const CoordinatorPage = () => {
                 endpoint = `/api/jcc/approve-level-2/${voucherId}`;
             } else {
                 setIsApproving(false);
-                alert(`Cannot approve: claim is already "${liveVoucher?.status || 'unknown'}". Please refresh.`);
+                await dialog.alert(`Cannot approve: claim is already "${liveVoucher?.status || 'unknown'}". Please refresh.`);
                 return;
             }
 
@@ -309,12 +348,12 @@ const CoordinatorPage = () => {
 
             let errMsg = 'Failed to approve claim';
             try { const d = await response.json(); errMsg = d.error || errMsg; } catch (_) {}
-            alert(errMsg);
+            await dialog.alert(errMsg);
             return { ok: false };
         } catch (error) {
             console.error('Error approving claim:', error);
             setIsApproving(false);
-            alert('Failed to approve claim: ' + (error?.message || 'Network error'));
+            await dialog.alert('Failed to approve claim: ' + (error?.message || 'Network error'));
             return { ok: false };
         }
     };
@@ -322,7 +361,7 @@ const CoordinatorPage = () => {
     const handleRejectVoucher = async (voucherId, remarkOverride) => {
         const remarkToSend = remarkOverride !== undefined ? remarkOverride : voucherRemark;
         if (!String(remarkToSend).trim()) {
-            alert('Please provide a remark for rejection');
+            await dialog.alert('Please provide a remark for rejection');
             return;
         }
 
@@ -349,7 +388,7 @@ const CoordinatorPage = () => {
                 endpoint = `/api/jcc/reject-level-2/${voucherId}`;
             } else {
                 setIsApproving(false);
-                alert(`Cannot reject: claim is already "${liveVoucher?.status || 'unknown'}". Please refresh.`);
+                await dialog.alert(`Cannot reject: claim is already "${liveVoucher?.status || 'unknown'}". Please refresh.`);
                 return;
             }
 
@@ -367,19 +406,25 @@ const CoordinatorPage = () => {
             setIsApproving(false);
 
             if (response.ok) {
-                // Close modal and refresh immediately — no blocking dialog
+                // Close modal and refresh immediately; the stamp plays over the list and nothing waits for it
                 setVouchers(prev => prev.filter(v => v.id !== voucherId));
                 closeVoucherModal();
                 fetchPendingData();
+                showDecision({
+                    kind: 'rejected',
+                    claim: liveVoucher?.jcc_number || `JCC${String(voucherId).padStart(4, '0')}`,
+                    heading: 'Rejected',
+                    lines: ['The claimant has been told why, and can correct the claim and resubmit it.'],
+                });
             } else {
                 let errMsg = 'Failed to reject claim';
                 try { const d = await response.json(); errMsg = d.error || errMsg; } catch (_) {}
-                alert(errMsg);
+                await dialog.alert(errMsg);
             }
         } catch (error) {
             console.error('Error rejecting claim:', error);
             setIsApproving(false);
-            alert('Failed to reject claim: ' + (error?.message || 'Network error'));
+            await dialog.alert('Failed to reject claim: ' + (error?.message || 'Network error'));
         }
     };
 
@@ -448,22 +493,19 @@ const CoordinatorPage = () => {
     return (
         <div className="container" style={{ paddingTop: 'var(--spacing-2xl)', paddingBottom: 'var(--spacing-2xl)' }}>
             <div className="fade-in">
-                <div className="pa-header" style={{
-                    background: '#0066CC',
-                    color: 'white',
-                    padding: '1.5rem 2rem',
-                    borderRadius: '8px',
-                    marginBottom: '2rem'
-                }}>
-                    <h1 style={{ margin: 0, fontSize: '1.75rem', color: 'white' }}>
-                        {user?.role === 'manager' || user?.role === 'final_approver' ? 'Approval Dashboard' : 'Verify Invoices & Approve Claims'}
-                    </h1>
-                    <p style={{ margin: '0.5rem 0 0 0', opacity: 0.9, color: 'white' }}>
-                        {user?.role === 'manager'
-                            ? 'Review and approve pending claim requests assigned to you'
-                            : 'Review OCR-extracted invoice data and approve pending claim requests'}
-                    </p>
-                </div>
+                <header className="pa-hero">
+                    <span className="pa-hero-icon" aria-hidden="true"><ShieldCheck size={24} /></span>
+                    <div>
+                        <h1 className="pa-hero-title">
+                            {user?.role === 'manager' || user?.role === 'final_approver' ? 'Approval Dashboard' : 'Verify Invoices & Approve Claims'}
+                        </h1>
+                        <p className="pa-hero-sub">
+                            {user?.role === 'manager' || user?.role === 'final_approver'
+                                ? 'Review and approve pending claim requests assigned to you'
+                                : 'Review OCR-extracted invoice data and approve pending claim requests'}
+                        </p>
+                    </div>
+                </header>
 
                 {/* Success confirmation — purely presentational; the approval
                     itself is handled entirely by handleApproveVoucher. */}
@@ -481,8 +523,8 @@ const CoordinatorPage = () => {
                 {/* Pending Claims Section */}
                 {vouchers.length > 0 && (
                     <>
-                        <h2 style={{ color: '#0066CC', marginBottom: '1rem', fontSize: '1.5rem' }}>
-                            Pending Claims ({vouchers.length})
+                        <h2 className="pa-section-title">
+                            Pending Claims <span className="pa-count">{vouchers.length}</span>
                         </h2>
 
                         {/* Bulk action bar — select several claims and approve/reject in one go */}
@@ -500,19 +542,17 @@ const CoordinatorPage = () => {
                             <div style={{ flex: 1 }} />
                             <button
                                 type="button"
-                                className="btn"
+                                className="btn pa-bulk pa-bulk-approve"
                                 disabled={selectedIds.length === 0 || bulkBusy}
                                 onClick={() => runBulk('approve')}
-                                style={{ background: selectedIds.length && !bulkBusy ? '#059669' : '#94A3B8', color: 'white', padding: '6px 14px' }}
                             >
                                 {bulkBusy ? 'Working…' : `✓ Approve selected (${selectedIds.length})`}
                             </button>
                             <button
                                 type="button"
-                                className="btn"
+                                className="btn pa-bulk pa-bulk-reject"
                                 disabled={selectedIds.length === 0 || bulkBusy}
                                 onClick={() => runBulk('reject')}
-                                style={{ background: selectedIds.length && !bulkBusy ? '#DC2626' : '#94A3B8', color: 'white', padding: '6px 14px' }}
                             >
                                 ✕ Reject selected
                             </button>
@@ -585,7 +625,7 @@ const CoordinatorPage = () => {
                                                     fetchPdfUrl(voucher.id);
                                                 }
                                             }}
-                                            className="pa-btn pa-btn-view" style={{ padding: '8px', fontSize: '0.82rem', fontWeight: 600, borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--surface)', color: '#0066CC', cursor: 'pointer' }}
+                                            className="pa-btn pa-btn-view"
                                         >
                                             View Details
                                         </button>
@@ -596,13 +636,13 @@ const CoordinatorPage = () => {
                                                 title="Approve this claim"
                                                 onClick={async () => {
                                                     const label = voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`;
-                                                    const ok = await dialog.confirm(`Approve ${label}?`, { title: 'Approve Claim' });
-                                                    if (!ok) return;
-                                                    // Spinner tracks the real request — no artificial delay, and
-                                                    // handleApproveVoucher is called with the same arguments as before.
+                                                    const answer = await askApprove(voucher, label);
+                                                    if (!answer) return;
+                                                    // Spinner tracks the real request — no artificial delay. The remark is the
+                                                    // comment they typed, or "Approved" as it has always been.
                                                     setApprovingId(voucher.id);
                                                     try {
-                                                        const result = await handleApproveVoucher(voucher.id, 'Approved');
+                                                        const result = await handleApproveVoucher(voucher.id, answer.reason || 'Approved');
                                                         if (result?.ok) {
                                                             setApprovedLabel(label);
                                                             setTimeout(() => setApprovedLabel(null), 2200);
@@ -629,10 +669,7 @@ const CoordinatorPage = () => {
                                             <button
                                                 disabled={isApproving || bulkBusy}
                                                 title="Reject this claim"
-                                                onClick={() => {
-                                                    setRejectNote('');
-                                                    setRejectModal({ mode: 'single', id: voucher.id, label: voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}` });
-                                                }}
+                                                onClick={() => askReject({ mode: 'single', id: voucher.id, voucher, label: voucher.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}` })}
                                                 className="pa-btn pa-btn-reject" style={{ flex: 1, padding: '7px 6px', fontSize: '0.8rem', fontWeight: 600, border: 'none', borderRadius: '8px', background: '#DC2626', color: '#fff', cursor: 'pointer', opacity: (isApproving || bulkBusy) ? 0.6 : 1 }}
                                             >
                                                 ✕ Reject
@@ -642,326 +679,120 @@ const CoordinatorPage = () => {
                                 </div>
                             ))}
                         </div>
-
-                        {/* Claim Details Modal */}
-                        {selectedVoucher && (
-                            <div className="app-modal-backdrop">
-                                <div className="app-modal app-modal-lg" style={{ position: 'relative' }}>
-                                    {/* Header */}
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', paddingBottom: '1rem', borderBottom: '1px solid #EEF2F7', marginBottom: '1.25rem' }}>
-                                        <div>
-                                            <div style={{ fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)', fontWeight: 700 }}>Claim Details</div>
-                                            <h2 style={{ margin: '3px 0 0', color: 'var(--text-strong)', fontSize: '1.5rem', lineHeight: 1.1 }}>
-                                                {selectedVoucher.jcc_number || `JCC${String(selectedVoucher.id).padStart(4, '0')}`}
-                                            </h2>
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                            <span style={{ padding: '5px 12px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700, background: '#FEF3C7', color: '#92400E', border: '1px solid #FCD34D', whiteSpace: 'nowrap' }}>
-                                                {selectedVoucher.status === 'pending_approval_1' ? 'Pending Manager Approval' : selectedVoucher.status === 'pending_approval_2' ? 'Pending Final Approval' : selectedVoucher.status === 'info_requested' ? 'Info Requested' : selectedVoucher.status}
-                                            </span>
-                                            <button
-                                                onClick={closeVoucherModal}
-                                                title="Close"
-                                                style={{ background: 'var(--surface-3)', color: 'var(--text-body)', border: 'none', borderRadius: '50%', width: '34px', height: '34px', cursor: 'pointer', fontSize: '15px', fontWeight: 700, flexShrink: 0 }}
-                                            >
-                                                ✕
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
-                                        {/* Left Column - Details */}
-                                        <div>
-                                            <h3 style={{ fontSize: '0.95rem', margin: '0 0 0.75rem', color: 'var(--text-strong)' }}>Claim Information</h3>
-
-                                            <div style={{ background: 'var(--surface-2)', border: '1px solid #EEF2F7', borderRadius: '12px', padding: '2px 14px' }}>
-                                                {[
-                                                    { label: 'Supplier', value: selectedVoucher.supplier || '—' },
-                                                    { label: 'Invoice No.', value: selectedVoucher.invoice_number || '—' },
-                                                    // Both, so an approver can see the tax they are signing off.
-                                            { label: 'Basic Amount', value: `₹${parseFloat(selectedVoucher.basic_amount || 0).toLocaleString()}` },
-                                            { label: 'Gross Amount', value: `₹${parseFloat(selectedVoucher.gross_amount || selectedVoucher.basic_amount || 0).toLocaleString()}`, highlight: true },
-                                                    { label: 'PO No.', value: selectedVoucher.po_number || 'N/A' },
-                                                    { label: 'Requested By', value: selectedVoucher.user_name || '—' },
-                                                    { label: 'Date', value: formatDate(selectedVoucher.created_at) },
-                                                    ...(selectedVoucher.description ? [{ label: 'Description', value: selectedVoucher.description }] : []),
-                                                ].map((row, i, arr) => (
-                                                    <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '1rem', padding: '11px 0', borderBottom: i < arr.length - 1 ? '1px solid #EEF2F7' : 'none' }}>
-                                                        <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem', flexShrink: 0 }}>{row.label}</span>
-                                                        <span style={{ color: row.highlight ? '#0066CC' : '#1E293B', fontWeight: row.highlight ? 800 : 600, fontSize: row.highlight ? '1.15rem' : '0.9rem', textAlign: 'right' }}>{row.value}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-
-                                            {Number(selectedVoucher.outdoor_duty) === 1 && (
-                                                <div style={{ marginTop: '0.85rem', padding: '12px 14px', background: '#FFFBEB', borderRadius: '10px', border: '1px solid #FCD34D' }}>
-                                                    <div style={{ color: '#92400E', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.35rem' }}>⚠ Backdated – Outdoor / Field Duty</div>
-                                                    <div style={{ color: 'var(--text-body)', fontSize: '0.82rem', marginBottom: '0.2rem' }}>
-                                                        Duty period: <strong>{formatDate(selectedVoucher.outdoor_from)} → {formatDate(selectedVoucher.outdoor_to)}</strong>
-                                                    </div>
-                                                    {selectedVoucher.outdoor_remark && (
-                                                        <div style={{ color: 'var(--text-body)', fontSize: '0.82rem' }}><span style={{ color: '#92400E' }}>Reason: </span>{selectedVoucher.outdoor_remark}</div>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        {/* Right Column - PDF Preview */}
-                                        <div>
-                                            <h3 style={{ fontSize: '0.95rem', margin: '0 0 0.75rem', color: 'var(--text-strong)' }}>Attached Document</h3>
-
-                                            {selectedVoucher.attachment_path ? (
-                                                <div style={{
-                                                    border: '1px solid var(--border)',
-                                                    borderRadius: '12px',
-                                                    overflow: 'hidden',
-                                                    background: 'var(--surface-2)'
-                                                }}>
-                                                    {/* Check if file is an image or PDF */}
-                                                    {selectedVoucher.attachment_path.match(/\.(jpg|jpeg|png)$/i) ? (
-                                                        // Display image
-                                                        <img
-                                                            src={pdfUrl || ''}
-                                                            alt="Voucher Attachment"
-                                                            style={{
-                                                                width: '100%',
-                                                                maxHeight: '400px',
-                                                                objectFit: 'contain',
-                                                                background: 'var(--surface)'
-                                                            }}
-                                                        />
-                                                    ) : (
-                                                        // Display PDF
-                                                        <embed
-                                                            src={pdfUrl || ''}
-                                                            type="application/pdf"
-                                                            style={{
-                                                                width: '100%',
-                                                                height: '400px',
-                                                                border: 'none'
-                                                            }}
-                                                        />
-                                                    )}
-                                                    <div style={{ padding: '0.6rem 0.75rem', background: 'var(--surface)', borderTop: '1px solid #EEF2F7', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setPdfFullScreen(true)}
-                                                            disabled={!pdfUrl}
-                                                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#0066CC', color: '#fff', border: 'none', borderRadius: '8px', padding: '7px 14px', fontSize: '0.85rem', fontWeight: 600, cursor: pdfUrl ? 'pointer' : 'not-allowed' }}
-                                                        >
-                                                            ⛶ Full screen
-                                                        </button>
-                                                        <a
-                                                            href={pdfUrl || '#'}
-                                                            download
-                                                            style={{
-                                                                color: '#0066CC',
-                                                                textDecoration: 'none',
-                                                                fontWeight: '600',
-                                                                fontSize: '0.85rem'
-                                                            }}
-                                                        >
-                                                            ⬇ Download
-                                                        </a>
-                                                    </div>
-                                                </div>
-                                            ) : (
-                                                <div style={{
-                                                    padding: '2.5rem 1rem',
-                                                    textAlign: 'center',
-                                                    border: '1px dashed var(--border-strong)',
-                                                    borderRadius: '12px',
-                                                    color: 'var(--text-faint)',
-                                                    background: 'var(--surface-2)'
-                                                }}>
-                                                    📎 No attachment available
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* Remark Section */}
-                                    <div style={{ marginBottom: '1.25rem' }}>
-                                        <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem', color: 'var(--text-strong)', fontSize: '0.9rem' }}>
-                                            Remark / Comments <span style={{ color: '#DC2626' }}>*</span>
-                                        </label>
-                                        <textarea
-                                            value={voucherRemark}
-                                            onChange={(e) => setVoucherRemark(e.target.value)}
-                                            placeholder="Enter your remark or comments for approval / rejection…"
-                                            style={{
-                                                width: '100%',
-                                                minHeight: '92px',
-                                                padding: '0.75rem',
-                                                border: '1px solid var(--border)',
-                                                borderRadius: '10px',
-                                                fontSize: '0.95rem',
-                                                fontFamily: 'inherit',
-                                                resize: 'vertical',
-                                                background: '#FCFDFE'
-                                            }}
-                                        />
-                                    </div>
-
-                                    {/* Action Buttons */}
-                                    <div className="app-modal-actions" style={{ borderTop: '1px solid #EEF2F7', paddingTop: '1rem' }}>
-                                        <button
-                                            onClick={closeVoucherModal}
-                                            className="btn btn-outline"
-                                            disabled={isApproving}
-                                        >
-                                            Cancel
-                                        </button>
-                                        <button
-                                            onClick={() => handleRequestInfo(selectedVoucher.id)}
-                                            className="btn"
-                                            disabled={isApproving}
-                                            style={{ background: '#D97706', color: 'white', opacity: isApproving ? 0.6 : 1, cursor: isApproving ? 'not-allowed' : 'pointer' }}
-                                            title="Send back with a question — without rejecting"
-                                        >
-                                            ℹ Request Info
-                                        </button>
-                                        <button
-                                            onClick={() => handleRejectVoucher(selectedVoucher.id)}
-                                            className="btn btn-danger"
-                                            disabled={isApproving}
-                                            style={{ opacity: isApproving ? 0.6 : 1, cursor: isApproving ? 'not-allowed' : 'pointer' }}
-                                        >
-                                            {isApproving ? '⏳ Processing...' : '✗ Reject Claim'}
-                                        </button>
-                                        <button
-                                            onClick={async () => {
-                                                // Same confirm-then-report flow as the quick action, so
-                                                // approving from the detail view behaves identically.
-                                                const label = selectedVoucher.jcc_number
-                                                    || `JCC${String(selectedVoucher.id).padStart(4, '0')}`;
-                                                const ok = await dialog.confirm(`Approve ${label}?`, { title: 'Approve Claim' });
-                                                if (!ok) return;
-                                                const result = await handleApproveVoucher(selectedVoucher.id);
-                                                if (result?.ok) await showApprovedDialog(label, result);
-                                            }}
-                                            className="btn btn-success"
-                                            disabled={isApproving}
-                                            style={{ opacity: isApproving ? 0.6 : 1, cursor: isApproving ? 'not-allowed' : 'pointer' }}
-                                        >
-                                            {isApproving ? '⏳ Processing...' : '✓ Approve Claim'}
-                                        </button>
-                                    </div>
-
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Request Info modal */}
-                        {infoModal && (
-                            <div className="app-modal-backdrop" style={{ zIndex: 2500 }}>
-                                <div style={{ background: 'var(--surface)', borderRadius: '16px', width: '100%', maxWidth: '460px', padding: '1.5rem', boxShadow: '0 24px 60px rgba(15,23,42,0.28)' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '0.5rem' }}>
-                                        <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#FFF7ED', color: '#D97706', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px', flexShrink: 0 }}>ℹ</div>
-                                        <div>
-                                            <h3 style={{ margin: 0, color: 'var(--text-strong)', fontSize: '1.1rem' }}>Request more info</h3>
-                                            <div style={{ fontSize: '0.8rem', color: 'var(--text-faint)' }}>{infoModal.jccId}</div>
-                                        </div>
-                                    </div>
-                                    <p style={{ margin: '0 0 0.75rem', color: 'var(--text-body)', fontSize: '0.88rem', lineHeight: 1.5 }}>
-                                        Ask the claimant for what you need. This sends the claim back to them <strong>without rejecting</strong> — it returns to you once they respond.
-                                    </p>
-                                    <textarea
-                                        value={infoNote}
-                                        onChange={(e) => setInfoNote(e.target.value)}
-                                        autoFocus
-                                        placeholder="e.g. Please attach the GST invoice / confirm the PO number…"
-                                        style={{ width: '100%', minHeight: '96px', padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '10px', fontSize: '0.92rem', fontFamily: 'inherit', resize: 'vertical', background: '#FCFDFE' }}
-                                    />
-                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '1rem' }}>
-                                        <button
-                                            onClick={() => setInfoModal(null)}
-                                            disabled={isApproving}
-                                            style={{ padding: '8px 16px', borderRadius: '9px', border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--text-body)', fontWeight: 600, fontSize: '0.88rem', cursor: 'pointer' }}
-                                        >
-                                            Cancel
-                                        </button>
-                                        <button
-                                            onClick={submitInfoRequest}
-                                            disabled={isApproving || !infoNote.trim()}
-                                            style={{ padding: '8px 18px', borderRadius: '9px', border: 'none', background: (isApproving || !infoNote.trim()) ? '#FCD9A8' : '#D97706', color: '#fff', fontWeight: 700, fontSize: '0.88rem', cursor: (isApproving || !infoNote.trim()) ? 'not-allowed' : 'pointer' }}
-                                        >
-                                            {isApproving ? 'Sending…' : 'Send to claimant'}
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Reject modal */}
-                        {rejectModal && (
-                            <div className="app-modal-backdrop" style={{ zIndex: 2500 }}>
-                                <div style={{ background: 'var(--surface)', borderRadius: '16px', width: '100%', maxWidth: '460px', padding: '1.5rem', boxShadow: '0 24px 60px rgba(15,23,42,0.28)' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '0.5rem' }}>
-                                        <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#FEF2F2', color: '#DC2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px', flexShrink: 0 }}>✕</div>
-                                        <div>
-                                            <h3 style={{ margin: 0, color: 'var(--text-strong)', fontSize: '1.1rem' }}>Reject claim</h3>
-                                            <div style={{ fontSize: '0.8rem', color: 'var(--text-faint)' }}>{rejectModal.label}</div>
-                                        </div>
-                                    </div>
-                                    <p style={{ margin: '0 0 0.75rem', color: 'var(--text-body)', fontSize: '0.88rem', lineHeight: 1.5 }}>
-                                        Please give a reason for rejecting. The claimant will see this and can correct &amp; resubmit.
-                                    </p>
-                                    <textarea
-                                        value={rejectNote}
-                                        onChange={(e) => setRejectNote(e.target.value)}
-                                        autoFocus
-                                        placeholder="e.g. Amount doesn't match the invoice / wrong PO selected…"
-                                        style={{ width: '100%', minHeight: '96px', padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '10px', fontSize: '0.92rem', fontFamily: 'inherit', resize: 'vertical', background: '#FCFDFE' }}
-                                    />
-                                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '1rem' }}>
-                                        <button
-                                            onClick={() => setRejectModal(null)}
-                                            disabled={isApproving || bulkBusy}
-                                            style={{ padding: '8px 16px', borderRadius: '9px', border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--text-body)', fontWeight: 600, fontSize: '0.88rem', cursor: 'pointer' }}
-                                        >
-                                            Cancel
-                                        </button>
-                                        <button
-                                            onClick={submitReject}
-                                            disabled={isApproving || bulkBusy || !rejectNote.trim()}
-                                            style={{ padding: '8px 18px', borderRadius: '9px', border: 'none', background: (isApproving || bulkBusy || !rejectNote.trim()) ? '#FCA5A5' : '#DC2626', color: '#fff', fontWeight: 700, fontSize: '0.88rem', cursor: (isApproving || bulkBusy || !rejectNote.trim()) ? 'not-allowed' : 'pointer' }}
-                                        >
-                                            {(isApproving || bulkBusy) ? 'Rejecting…' : 'Reject claim'}
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Full-screen document viewer */}
-                        {pdfFullScreen && pdfUrl && (
-                            <div style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.92)', display: 'flex', flexDirection: 'column' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', color: '#fff', gap: '10px' }}>
-                                    <span style={{ fontWeight: 600, fontSize: '0.95rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {selectedVoucher ? (selectedVoucher.jcc_number || `JCC${String(selectedVoucher.id).padStart(4, '0')}`) : 'Document'} — Attachment
-                                    </span>
-                                    <div style={{ display: 'flex', gap: '10px', flexShrink: 0 }}>
-                                        <a href={pdfUrl} download style={{ color: '#fff', textDecoration: 'none', fontSize: '0.85rem', border: '1px solid rgba(255,255,255,0.4)', borderRadius: '8px', padding: '6px 12px' }}>⬇ Download</a>
-                                        <button onClick={() => setPdfFullScreen(false)} style={{ background: 'var(--surface)', color: 'var(--text-strong)', border: 'none', borderRadius: '8px', padding: '6px 14px', fontWeight: 600, cursor: 'pointer' }}>✕ Close</button>
-                                    </div>
-                                </div>
-                                <div style={{ flex: 1, minHeight: 0, padding: '0 12px 12px' }}>
-                                    {selectedVoucher && selectedVoucher.attachment_path && selectedVoucher.attachment_path.match(/\.(jpg|jpeg|png)$/i) ? (
-                                        <img src={pdfUrl} alt="Attachment" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                                    ) : (
-                                        <iframe title="Attachment full screen" src={pdfUrl} style={{ width: '100%', height: '100%', border: 'none', borderRadius: '8px', background: 'var(--surface)' }} />
-                                    )}
-                                </div>
-                            </div>
-                        )}
                     </>
+                )}
+
+                {/* The popups and windows live outside the claim list on purpose: approving or rejecting
+                    the last claim empties the list, and anything inside it would vanish with it. */}
+                {decision && (
+                    <DecisionStamp
+                        kind={decision.kind}
+                        level={decision.level}
+                        claim={decision.claim}
+                        heading={decision.heading}
+                        lines={decision.lines}
+                        onDone={() => { decision.resolve(); setDecision(null); }}
+                    />
+                )}
+
+                {/* Claim review: everything needed to decide, and the decision */}
+                {selectedVoucher && (
+                    <ApprovalReview
+                        voucher={selectedVoucher}
+                        pdfUrl={pdfUrl}
+                        remark={voucherRemark}
+                        setRemark={setVoucherRemark}
+                        busy={isApproving}
+                        onClose={closeVoucherModal}
+                        onFullscreen={() => setPdfFullScreen(true)}
+                        onRequestInfo={() => handleRequestInfo(selectedVoucher.id)}
+                        onReject={() => handleRejectVoucher(selectedVoucher.id)}
+                        onApprove={async () => {
+                            // Same confirm-then-report flow as the quick action, so
+                            // approving from the detail view behaves identically.
+                            const label = selectedVoucher.jcc_number
+                                || `JCC${String(selectedVoucher.id).padStart(4, '0')}`;
+                            // The remark box in the review is this view's comment, so the popup only confirms.
+                            const answer = await askApprove(selectedVoucher, label, { comment: false });
+                            if (!answer) return;
+                            const result = await handleApproveVoucher(selectedVoucher.id);
+                            if (result?.ok) await showApprovedDialog(label, result);
+                        }}
+                    />
+                )}
+
+                {/* Request Info modal */}
+                {infoModal && (
+                    <div className="app-modal-backdrop" style={{ zIndex: 2500 }}>
+                        <div style={{ background: 'var(--surface)', borderRadius: '16px', width: '100%', maxWidth: '460px', padding: '1.5rem', boxShadow: '0 24px 60px rgba(15,23,42,0.28)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '0.5rem' }}>
+                                <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#FFF7ED', color: '#D97706', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px', flexShrink: 0 }}>ℹ</div>
+                                <div>
+                                    <h3 style={{ margin: 0, color: 'var(--text-strong)', fontSize: '1.1rem' }}>Request more info</h3>
+                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-faint)' }}>{infoModal.jccId}</div>
+                                </div>
+                            </div>
+                            <p style={{ margin: '0 0 0.75rem', color: 'var(--text-body)', fontSize: '0.88rem', lineHeight: 1.5 }}>
+                                Ask the claimant for what you need. This sends the claim back to them <strong>without rejecting</strong> — it returns to you once they respond.
+                            </p>
+                            <textarea
+                                value={infoNote}
+                                onChange={(e) => setInfoNote(e.target.value)}
+                                autoFocus
+                                placeholder="e.g. Please attach the GST invoice / confirm the PO number…"
+                                style={{ width: '100%', minHeight: '96px', padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '10px', fontSize: '0.92rem', fontFamily: 'inherit', resize: 'vertical', background: '#FCFDFE' }}
+                            />
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '1rem' }}>
+                                <button
+                                    onClick={() => setInfoModal(null)}
+                                    disabled={isApproving}
+                                    style={{ padding: '8px 16px', borderRadius: '9px', border: '1px solid var(--border-strong)', background: 'var(--surface)', color: 'var(--text-body)', fontWeight: 600, fontSize: '0.88rem', cursor: 'pointer' }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={submitInfoRequest}
+                                    disabled={isApproving || !infoNote.trim()}
+                                    style={{ padding: '8px 18px', borderRadius: '9px', border: 'none', background: (isApproving || !infoNote.trim()) ? '#FCD9A8' : '#D97706', color: '#fff', fontWeight: 700, fontSize: '0.88rem', cursor: (isApproving || !infoNote.trim()) ? 'not-allowed' : 'pointer' }}
+                                >
+                                    {isApproving ? 'Sending…' : 'Send to claimant'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Full-screen document viewer */}
+                {pdfFullScreen && pdfUrl && (
+                    <div style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(15,23,42,0.92)', display: 'flex', flexDirection: 'column' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', color: '#fff', gap: '10px' }}>
+                            <span style={{ fontWeight: 600, fontSize: '0.95rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {selectedVoucher ? (selectedVoucher.jcc_number || `JCC${String(selectedVoucher.id).padStart(4, '0')}`) : 'Document'} — Attachment
+                            </span>
+                            <div style={{ display: 'flex', gap: '10px', flexShrink: 0 }}>
+                                <DownloadButton
+                                    href={pdfUrl}
+                                    fileName={attachmentName(selectedVoucher?.jcc_number || `JCC${String(selectedVoucher?.id).padStart(4, '0')}`, selectedVoucher?.attachment_path)}
+                                    tag={selectedVoucher?.jcc_number || undefined}
+                                    style={{ color: '#fff', background: 'transparent', fontFamily: 'inherit', fontSize: '0.85rem', border: '1px solid rgba(255,255,255,0.4)', borderRadius: '8px', padding: '6px 12px', cursor: 'pointer' }}
+                                >⬇ Download</DownloadButton>
+                                <button onClick={() => setPdfFullScreen(false)} style={{ background: 'var(--surface)', color: 'var(--text-strong)', border: 'none', borderRadius: '8px', padding: '6px 14px', fontWeight: 600, cursor: 'pointer' }}>✕ Close</button>
+                            </div>
+                        </div>
+                        <div style={{ flex: 1, minHeight: 0, padding: '0 12px 12px' }}>
+                            {selectedVoucher && selectedVoucher.attachment_path && selectedVoucher.attachment_path.match(/\.(jpg|jpeg|png)$/i) ? (
+                                <img src={pdfUrl} alt="Attachment" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                            ) : (
+                                <iframe title="Attachment full screen" src={pdfUrl} style={{ width: '100%', height: '100%', border: 'none', borderRadius: '8px', background: 'var(--surface)' }} />
+                            )}
+                        </div>
+                    </div>
                 )}
 
 
                 {/* Pending Invoices Section */}
-                <h2 style={{ color: '#0066CC', marginBottom: '1rem', fontSize: '1.5rem' }}>
-                    Pending Invoices ({invoices.length})
+                <h2 className="pa-section-title">
+                    Pending Invoices <span className="pa-count">{invoices.length}</span>
                 </h2>
 
                 {invoices.length === 0 && vouchers.length === 0 ? (
@@ -1023,7 +854,7 @@ const CoordinatorPage = () => {
 
                                         <div className="input-group">
                                             <label className="input-label">Category</label>
-                                            <select
+                                            <Select
                                                 className="input-field"
                                                 value={jccData.category}
                                                 onChange={(e) => setJccData({ ...jccData, category: e.target.value })}
@@ -1033,7 +864,7 @@ const CoordinatorPage = () => {
                                                 <option value="Services">Services</option>
                                                 <option value="Equipment">Equipment</option>
                                                 <option value="Other">Other</option>
-                                            </select>
+                                            </Select>
                                         </div>
 
                                         <div className="input-group">

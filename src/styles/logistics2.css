@@ -1,0 +1,69 @@
+/* Logistics v2: timeline, receipt form, documents, dashboard sections. Uses the app's tokens, so
+   it follows light/dark without extra rules. */
+
+.lgx-grid { display: grid; gap: 0.5rem 1.5rem; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); font-size: 0.92rem; color: var(--text-body); }
+.lgx-grid b { color: var(--text-strong); font-weight: 600; }
+.lgx-two { display: grid; gap: var(--spacing-xl, 1.25rem); grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 960px) { .lgx-two { grid-template-columns: minmax(0, 1fr); } }
+.lgx-h { margin: 0 0 0.75rem; font-size: 1.02rem; color: var(--text-strong); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.lgx-muted { color: var(--text-muted); font-size: 0.85rem; }
+.lgx-bad { color: var(--stat-red); font-weight: 600; }
+.lgx-warn { color: var(--stat-amber); font-weight: 600; }
+.lgx-good { color: var(--stat-emerald); font-weight: 600; }
+
+/* Timeline — one dot per recorded event. */
+.lgx-tl { list-style: none; margin: 0; padding: 0 0 0 1.1rem; position: relative; }
+.lgx-tl::before { content: ''; position: absolute; left: 0.32rem; top: 0.35rem; bottom: 0.35rem; width: 2px; background: var(--border); }
+.lgx-tl li { position: relative; padding: 0 0 1rem 0.9rem; }
+.lgx-tl li::before {
+    content: ''; position: absolute; left: -1.05rem; top: 0.3rem; width: 0.7rem; height: 0.7rem; border-radius: 50%;
+    background: var(--primary, #2563eb); box-shadow: 0 0 0 3px var(--surface, #fff);
+}
+.lgx-tl li.is-done::before { background: var(--stat-emerald); }
+.lgx-tl li.is-bad::before { background: var(--stat-red); }
+.lgx-tl .when { font-size: 0.78rem; color: var(--text-muted); }
+.lgx-tl .what { font-weight: 600; color: var(--text-strong); }
+.lgx-tl .meta { font-size: 0.86rem; color: var(--text-body); }
+
+/* Receipt form: one row per line, five quantity boxes. */
+.lgx-rcv { width: 100%; border-collapse: collapse; }
+.lgx-rcv th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); text-align: left; padding: 0.35rem 0.4rem; }
+.lgx-rcv td { padding: 0.35rem 0.4rem; vertical-align: middle; }
+.lgx-rcv input { width: 5.5rem; min-height: 38px; }
+.lgx-rcv .item { font-weight: 600; color: var(--text-strong); min-width: 9rem; }
+.lgx-rcv-wrap { overflow-x: auto; }
+
+.lgx-qr { width: 112px; height: 112px; border-radius: 10px; background: #fff; padding: 6px; border: 1px solid var(--border); }
+.lgx-doc { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+.lgx-doc:last-child { border-bottom: 0; }
+.lgx-doc .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lgx-link { word-break: break-all; padding: 0.6rem 0.75rem; border-radius: 10px; background: var(--surface-2); border: 1px dashed var(--border); font-size: 0.85rem; }
+
+/* Dashboard sections */
+.lgx-cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom: var(--spacing-xl, 1.25rem); }
+.lgx-card { text-align: center; text-decoration: none; display: block; }
+.lgx-card .n { display: block; font-size: 1.9rem; font-weight: 700; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.lgx-card .l { color: var(--text-muted); font-size: 0.85rem; }
+.lgx-card.is-warn .n { color: var(--stat-amber); }
+.lgx-card.is-bad .n { color: var(--stat-red); }
+.lgx-sections { display: grid; gap: var(--spacing-xl, 1.25rem); grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.lgx-list { list-style: none; margin: 0; padding: 0; }
+.lgx-list li { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+.lgx-list li:last-child { border-bottom: 0; }
+.lgx-list a { color: var(--primary, #2563eb); text-decoration: none; font-weight: 600; }
+.lgx-list .sub { color: var(--text-muted); font-size: 0.8rem; }
+.lgx-search { display: flex; gap: 0.5rem; margin-bottom: var(--spacing-xl, 1.25rem); position: relative; }
+.lgx-search input { flex: 1; }
+.lgx-hits { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin-top: 4px; padding: 0.35rem; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 18px 40px -20px rgba(15, 23, 42, 0.45); max-height: 340px; overflow: auto; }
+.lgx-hits a { display: flex; gap: 0.6rem; padding: 0.45rem 0.6rem; border-radius: 8px; color: var(--text-body); text-decoration: none; font-size: 0.9rem; }
+.lgx-hits a:hover { background: var(--hover, var(--surface-2)); }
+.lgx-hits .t { font-size: 0.72rem; text-transform: uppercase; color: var(--text-muted); min-width: 4.8rem; padding-top: 0.15rem; }
+
+.lgx-tabs { margin-bottom: 1rem; }
+.lgx-pill { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.74rem; font-weight: 700; background: var(--surface-2); color: var(--text-body); border: 1px solid var(--border); }
+.lgx-pill.is-warn { color: var(--stat-amber); border-color: color-mix(in srgb, var(--stat-amber) 45%, transparent); }
+.lgx-pill.is-bad { color: var(--stat-red); border-color: color-mix(in srgb, var(--stat-red) 45%, transparent); }
+.lgx-pill.is-good { color: var(--stat-emerald); border-color: color-mix(in srgb, var(--stat-emerald) 45%, transparent); }
+
+/* Public acknowledgement page (no app shell) */
+.lgx-ack { max-width: 720px; margin: 0 auto; padding: 2rem 1rem; }

@@ -4,6 +4,10 @@ import { useDialog } from '../components/DialogProvider';
 import { useNavigate } from 'react-router-dom';
 import '../voucher-styles.css';
 import { daysSince, parseServerDate } from '../utils/datetime';
+import KpiCard from '../components/KpiCard';
+import LinearGauge from '../components/charts/LinearGauge';
+import PageSkeleton from '../components/PageSkeleton';
+import ApprovalJourney, { claimStage } from '../components/ApprovalJourney';
 
 // ── date/duration helpers ──
 const DAY_MS = 86400000;
@@ -35,6 +39,9 @@ const TrackClaimsPage = () => {
     const [claims, setClaims] = useState([]);
     const [loading, setLoading] = useState(true);
     const [remindingId, setRemindingId] = useState(null);
+    // Claims reminded in this visit: their button stays on "Reminder sent" (the server also
+    // only allows one a day, so a second click would only be refused).
+    const [sentIds, setSentIds] = useState(() => new Set());
 
     const authHeaders = () => ({ 'Authorization': `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() });
 
@@ -65,6 +72,7 @@ const TrackClaimsPage = () => {
         try {
             const res = await fetch(`/api/jcc/vouchers/${voucher.id}/remind`, { method: 'POST', headers: authHeaders() });
             const data = await res.json();
+            if (res.ok) setSentIds((prev) => new Set(prev).add(voucher.id));
             await dialog.alert(res.ok ? (data.message || 'Reminder sent.') : (data.error || 'Could not send reminder.'));
         } catch (err) {
             console.error('Error sending reminder:', err);
@@ -76,39 +84,45 @@ const TrackClaimsPage = () => {
 
     const jccId = (v) => v.jcc_number || `JCC${String(v.id).padStart(4, '0')}`;
 
+    // The steps are built as plain data first so each can be told its position: the line that
+    // joins the dots draws down the card in that order.
     const renderTimeline = (v) => {
-        const rows = [];
-        rows.push(<TimelineRow key="sub" dotColor="#94A3B8" label="Submitted" value={compactDate(v.created_at)} />);
+        const steps = [];
+        steps.push({ key: 'sub', dotColor: '#94A3B8', label: 'Submitted', value: compactDate(v.created_at) });
         // Level 1 — reviewer approval, with who + exact time + how long it took
         if (v.approver1_status === 'approved' && v.approver1_date) {
-            rows.push(<TimelineRow key="l1" dotColor="#059669" label={`Reviewed by ${v.approver1_name || 'Manager'}`} value={`${compactDate(v.approver1_date)} · ${durLabel(daysBetween(v.created_at, v.approver1_date))}`} />);
+            steps.push({ key: 'l1', dotColor: '#059669', label: `Reviewed by ${v.approver1_name || 'Manager'}`, value: `${compactDate(v.approver1_date)} · ${durLabel(daysBetween(v.created_at, v.approver1_date))}` });
         }
         // Level 2 — final approver, with who + exact time + how long after L1
         if (v.approver2_status === 'approved' && v.approver2_date) {
-            rows.push(<TimelineRow key="l2" dotColor="#059669" label={`Approved by ${v.approver2_name || 'Final Approver'}`} value={`${compactDate(v.approver2_date)} · ${durLabel(daysBetween(v.approver1_date, v.approver2_date))}`} />);
+            steps.push({ key: 'l2', dotColor: '#059669', label: `Approved by ${v.approver2_name || 'Final Approver'}`, value: `${compactDate(v.approver2_date)} · ${durLabel(daysBetween(v.approver1_date, v.approver2_date))}` });
         }
         if (v.status === 'pending_approval_1') {
             const d = elapsedDays(v.created_at);
-            rows.push(<TimelineRow key="cur" dotColor={overdueColor(d)} pulsing label={`Waiting ${durLabel(d)} — with ${v.approver1_name || 'Manager'}`} valueColor={overdueColor(d)} />);
+            steps.push({ key: 'cur', dotColor: overdueColor(d), pulsing: true, label: `Waiting ${durLabel(d)} — with ${v.approver1_name || 'Manager'}`, valueColor: overdueColor(d) });
         } else if (v.status === 'pending_approval_2') {
             const d = elapsedDays(v.approver1_date || v.created_at);
-            rows.push(<TimelineRow key="cur" dotColor={overdueColor(d)} pulsing label={`Waiting ${durLabel(d)} — with ${v.approver2_name || 'Final Approver'}`} valueColor={overdueColor(d)} />);
+            steps.push({ key: 'cur', dotColor: overdueColor(d), pulsing: true, label: `Waiting ${durLabel(d)} — with ${v.approver2_name || 'Final Approver'}`, valueColor: overdueColor(d) });
         } else if (v.status === 'info_requested') {
-            rows.push(<TimelineRow key="cur" dotColor="#B45309" pulsing label="More info requested — awaiting your response" valueColor="#B45309" />);
+            steps.push({ key: 'cur', dotColor: '#B45309', pulsing: true, label: 'More info requested — awaiting your response', valueColor: '#B45309' });
         } else if (COMPLETED_STATUSES.includes(v.status)) {
             const total = daysBetween(v.created_at, v.approver2_date);
-            rows.push(<TimelineRow key="done" dotColor="#059669" label="✓ Fully approved" value={total !== null ? `total ${durLabel(total)}` : ''} valueColor="#059669" />);
+            steps.push({ key: 'done', dotColor: '#059669', label: '✓ Fully approved', value: total !== null ? `total ${durLabel(total)}` : '', valueColor: '#059669' });
         }
-        return <div style={{ display: 'grid', gap: '6px' }}>{rows}</div>;
+        return (
+            <div className="tc-timeline">
+                {steps.map((s, i) => <TimelineRow key={s.key} r={i} {...s} />)}
+            </div>
+        );
     };
 
-    const renderCard = (v) => {
+    const renderCard = (v, cardIndex = 0) => {
         const isPending = v.status === 'pending_approval_1' || v.status === 'pending_approval_2';
         const isApproved = COMPLETED_STATUSES.includes(v.status);
         const waitDays = v.status === 'pending_approval_2' ? elapsedDays(v.approver1_date || v.created_at) : elapsedDays(v.created_at);
         const accent = isApproved ? '#059669' : (isPending ? overdueColor(waitDays) : '#B45309');
         return (
-            <div key={v.id} className="glass-card" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${accent}`, padding: '16px' }}>
+            <div key={v.id} className="glass-card tc-card" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderLeft: `4px solid ${accent}`, padding: '13px 14px', '--i': Math.min(cardIndex, 8) }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '10px' }}>
                     <div>
                         <div style={{ fontWeight: 700, color: '#0066CC' }}>{jccId(v)}</div>
@@ -127,8 +141,28 @@ const TrackClaimsPage = () => {
                     </span>
                 </div>
 
+                {/* Where the claim is, at a glance: Submitted → Manager → Final → Approved. */}
+                <div style={{ padding: '2px 2px 12px' }}>
+                    <ApprovalJourney compact {...claimStage(v)} liveColor={accent} />
+                </div>
+
                 <div style={{ padding: '10px 0', borderTop: '1px dashed var(--border)' }}>
                     {renderTimeline(v)}
+                    {/* How long it has waited, on a scale where the tick is the day the
+                        Remind button unlocks. The bar grows with the wait, past a week too. */}
+                    {isPending && (
+                        <div className="tc-meter">
+                            <LinearGauge
+                                value={waitDays}
+                                max={Math.max(7, waitDays)}
+                                marker={REMIND_MIN_DAYS}
+                                color={overdueColor(waitDays)}
+                                height={6}
+                                label={`Waiting ${waitDays} ${waitDays === 1 ? 'day' : 'days'}; reminders unlock after ${REMIND_MIN_DAYS}`}
+                            />
+                            <div className="tc-meter-caption"><span>Reminders unlock after day {REMIND_MIN_DAYS}</span></div>
+                        </div>
+                    )}
                 </div>
 
                 {(isPending || v.status === 'info_requested') && (
@@ -136,12 +170,16 @@ const TrackClaimsPage = () => {
                         {isPending && waitDays >= REMIND_MIN_DAYS && (
                             <button
                                 className="btn"
-                                disabled={remindingId === v.id}
+                                disabled={remindingId === v.id || sentIds.has(v.id)}
                                 onClick={() => handleRemind(v)}
-                                style={{ background: '#D97706', color: 'white', padding: '8px 14px', fontSize: '0.85rem' }}
+                                style={{ background: sentIds.has(v.id) ? '#047857' : '#D97706', color: 'white', padding: '8px 14px', fontSize: '0.85rem' }}
                                 title="Remind the current approver (once per day)"
                             >
-                                {remindingId === v.id ? 'Sending…' : '🔔 Remind approver'}
+                                {remindingId === v.id
+                                    ? 'Sending…'
+                                    : sentIds.has(v.id)
+                                        ? <span className="dx-sent-pop">✓ Reminder sent</span>
+                                        : <><span className="dx-bell" aria-hidden="true">🔔</span> Remind approver</>}
                             </button>
                         )}
                         {isPending && waitDays < REMIND_MIN_DAYS && (
@@ -174,12 +212,15 @@ const TrackClaimsPage = () => {
         .sort((a, b) => ts(b.approver2_date || b.created_at) - ts(a.approver2_date || a.created_at))
         .slice(0, COMPLETED_LIMIT);
 
+    // Headline numbers, from the same claims the cards below show.
+    const waitOf = (v) => (v.status === 'pending_approval_2' ? elapsedDays(v.approver1_date || v.created_at) : elapsedDays(v.created_at));
+    const waits = active.filter((v) => v.status !== 'info_requested').map(waitOf);
+    const oldestWait = waits.length ? Math.max(...waits) : null;
+    const turnarounds = completed.map((v) => daysBetween(v.created_at, v.approver2_date)).filter((d) => d !== null);
+    const avgTurnaround = turnarounds.length ? turnarounds.reduce((a, b) => a + b, 0) / turnarounds.length : null;
+
     if (loading) {
-        return (
-            <div className="container page-shell">
-                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500">Loading your active claims…</div>
-            </div>
-        );
+        return <PageSkeleton layout="cards" />;
     }
 
     return (
@@ -197,34 +238,59 @@ const TrackClaimsPage = () => {
                 </div>
             ) : (
                 <>
-                    {active.length > 0 && (
-                        <div style={{ marginBottom: '2rem' }}>
-                            <h2 style={{ color: '#0066CC', fontSize: '1.2rem', margin: '0 0 0.75rem 0' }}>In progress ({active.length})</h2>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '16px' }}>
-                                {active.map(renderCard)}
-                            </div>
-                        </div>
-                    )}
+                    <div className="card-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+                        <KpiCard index={0} label="In progress" value={active.length} color="var(--stat-amber)" />
+                        <KpiCard index={1} label="Oldest waiting" value={oldestWait == null ? '—' : oldestWait} suffix={oldestWait === 1 ? ' day' : ' days'} color={oldestWait != null && oldestWait >= 4 ? 'var(--stat-red)' : 'var(--stat-blue)'} />
+                        <KpiCard index={2} label="Completed" value={completed.length} color="var(--stat-emerald)" />
+                        <KpiCard index={3} label="Avg. approval time" value={avgTurnaround == null ? '—' : avgTurnaround === 0 ? 'Same day' : `${avgTurnaround.toFixed(1)} days`} color="var(--stat-blue)" />
+                    </div>
 
-                    {completed.length > 0 && (
-                        <div>
-                            <h2 style={{ color: '#166534', fontSize: '1.2rem', margin: '0 0 0.75rem 0' }}>✓ Completed — approval log ({completed.length})</h2>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '16px' }}>
-                                {completed.map(renderCard)}
-                            </div>
-                        </div>
-                    )}
+                    {/* Two clearly separate sections, one below the other: In progress first, then
+                        Completed. Each is full width, with its claims laid out in a grid inside it.
+                        Both always show, so an empty one says so instead of vanishing. */}
+                    <div className="tc-board" style={{ gridTemplateColumns: '1fr' }}>
+                        <section className="tc-panel tc-panel--active" aria-labelledby="tc-active-title">
+                            <header className="tc-panel-head">
+                                <h2 id="tc-active-title" className="tc-col-title">In progress <span className="tc-col-count">{active.length}</span></h2>
+                                <p className="tc-panel-sub">Waiting on an approver, or on you</p>
+                            </header>
+                            {active.length === 0 ? (
+                                <p className="tc-panel-empty">Nothing waiting — every claim of yours has been approved.</p>
+                            ) : (
+                                <div className="tc-panel-grid">
+                                    {active.map((v, i) => renderCard(v, i))}
+                                </div>
+                            )}
+                        </section>
+
+                        <section className="tc-panel tc-panel--done" aria-labelledby="tc-done-title">
+                            <header className="tc-panel-head">
+                                <h2 id="tc-done-title" className="tc-col-title">✓ Completed <span className="tc-col-count">{completed.length}</span></h2>
+                                <p className="tc-panel-sub">Approval log — fully approved claims, with review and approval times</p>
+                            </header>
+                            {completed.length === 0 ? (
+                                <p className="tc-panel-empty">No approved claims yet.</p>
+                            ) : (
+                                <div className="tc-panel-grid">
+                                    {completed.map((v, i) => renderCard(v, i))}
+                                </div>
+                            )}
+                        </section>
+                    </div>
                 </>
             )}
         </div>
     );
 };
 
-const TimelineRow = ({ dotColor, label, value, valueColor, pulsing }) => (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', fontSize: '0.8rem' }}>
-        <span style={{ width: '9px', height: '9px', borderRadius: '50%', background: dotColor, flexShrink: 0, alignSelf: 'center', boxShadow: pulsing ? `0 0 0 3px ${dotColor}22` : 'none' }} />
-        <span style={{ color: valueColor || '#334155', fontWeight: pulsing ? 600 : 500 }}>{label}</span>
-        {value && <span style={{ color: 'var(--text-faint)', marginLeft: 'auto', whiteSpace: 'nowrap' }}>{value}</span>}
+// One step on a claim's timeline. `r` is its position: the connector line to the next step
+// and the dot itself animate in that order (see .tc-* in styles/claims.css). The current step
+// (`pulsing`) has a ring that pulses out from its dot.
+const TimelineRow = ({ r, dotColor, label, value, valueColor, pulsing }) => (
+    <div className="tc-row" style={{ '--r': r, '--tl': dotColor }}>
+        <span className={`tc-dot${pulsing ? ' is-live' : ''}`} style={{ background: dotColor }} />
+        <span className={`tc-row-label${pulsing ? ' is-live' : ''}`} style={valueColor ? { color: valueColor } : undefined}>{label}</span>
+        {value && <span className="tc-row-value">{value}</span>}
     </div>
 );
 

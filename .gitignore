@@ -16,6 +16,8 @@ database.backup-*
 
 # User uploads — never commit
 uploads/
+# Logistics documents (delivery proof, GRN papers) — private, never commit
+server/private/
 
 
 # Scratch / debug output
@@ -27,3 +29,7 @@ debug_*.txt
 build_log.txt
 *.traineddata.tmp
 .tmp-dash.mjs
+
+# Database backups (contain every user's data) — never commit
+*.bak
+*.pre-*

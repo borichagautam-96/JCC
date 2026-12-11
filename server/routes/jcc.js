@@ -8,7 +8,7 @@ import jwt from 'jsonwebtoken';
 import db from '../database.js';
 import { authenticateToken, authorizeRoles, JWT_SECRET } from '../middleware/auth.js';
 import { generateJCCPDF } from '../utils/pdfGenerator.js';
-import { notifyVoucherCreated, notifyVoucherApproved, notifyNextApprover, notifyVoucherRejected, sendEmail } from '../utils/emailService.js';
+import { notifyVoucherCreated, notifyVoucherApproved, notifyNextApprover, notifyVoucherRejected, sendEmail, emailTemplates } from '../utils/emailService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -589,6 +589,35 @@ const resolvePoNumber = (raw) => {
   return { ok: true, poNumber: row.po_number };
 };
 
+// The PO budget rule for anything that puts money on a PO: a new claim, or one edited and sent again.
+// Gross on both sides, because counting basic would let a claim through whose GST takes the PO over.
+const claimAmountOf = (gross, basic) => parseFloat(gross) || parseFloat(basic) || 0;
+
+// Returns the message to refuse with, or null. `claimId` is the claim being edited, whose own row
+// must not count as already used.
+const poBudgetError = (poNumber, amount, claimId = 0) => {
+  if (!poNumber) return null;
+  const poRow = db.prepare(`SELECT CAST(total_budget AS REAL) as totalBudget FROM purchase_orders WHERE po_number = ? AND status != 'closed' LIMIT 1`).get(poNumber);
+  const totalBudget = poRow?.totalBudget || 0;
+  if (totalBudget <= 0) return null;
+  const usedAmount = db.prepare(`SELECT COALESCE(SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)), 0) as usedAmount FROM voucher_requests WHERE po_number = ? AND status != 'rejected' AND id != ?`).get(poNumber, claimId)?.usedAmount || 0;
+  if (usedAmount >= totalBudget) {
+    return `PO ${poNumber} has already exceeded its approved budget (Used: ₹${usedAmount.toFixed(2)}, Total: ₹${totalBudget.toFixed(2)}). Please select a different PO.`;
+  }
+  if (usedAmount + amount > totalBudget) {
+    return `This claim (₹${amount.toFixed(2)}) would exceed the PO budget. Remaining: ₹${(totalBudget - usedAmount).toFixed(2)}, Total: ₹${totalBudget.toFixed(2)}. Please select a different PO or reduce the amount.`;
+  }
+  return null;
+};
+
+// An edited claim is refused only if it asks more of the PO than it already holds (a rejected claim
+// holds nothing). Otherwise a PO overspent by others would stop a claimant even answering a question.
+const poBudgetErrorForEdit = (voucher, poNumber, amount) => {
+  const alreadyHeld = voucher.status !== 'rejected' && voucher.po_number === poNumber
+    && amount <= claimAmountOf(voucher.gross_amount, voucher.basic_amount);
+  return alreadyHeld ? null : poBudgetError(poNumber, amount, voucher.id);
+};
+
 const resolveSupplierRecipient = (supplierName) => {
   const normalizedName = String(supplierName || '').trim();
   if (!normalizedName) return null;
@@ -699,27 +728,7 @@ const sendSupplierDispatchEmail = async ({ recipientEmail, voucher, supplierName
 
   return sendEmail(
     recipientEmail,
-    (payload) => ({
-      subject: `Action Required: ${payload.voucherRef} JCC PDF Acknowledgement`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937; line-height: 1.6;">
-          <h2 style="margin-bottom: 10px;">JCC PDF Shared for Supplier Acknowledgement</h2>
-          <p>Dear ${escapeHtml(payload.supplierName || 'Supplier')},</p>
-          <p>Please review the JCC PDF and submit your acknowledgement.</p>
-          <table style="border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px;">
-            <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>JCC Number</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.voucherRef)}</td></tr>
-            <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Supplier</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.supplierName || '-')}</td></tr>
-            <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Invoice Number</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.invoiceNumber || '-')}</td></tr>
-            <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Amount</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">INR ${escapeHtml(payload.amount || '-')}</td></tr>
-          </table>
-          <p>
-            <a href="${escapeHtml(payload.pdfUrl)}" style="display: inline-block; margin-right: 10px; background: #1d4ed8; color: #fff; text-decoration: none; padding: 10px 14px; border-radius: 6px;">Download JCC PDF</a>
-            <a href="${escapeHtml(payload.ackUrl)}" style="display: inline-block; background: #065f46; color: #fff; text-decoration: none; padding: 10px 14px; border-radius: 6px;">Acknowledge JCC</a>
-          </p>
-          <p style="font-size: 12px; color: #6b7280;">This secure link expires on ${escapeHtml(payload.expiryLabel)} IST.</p>
-        </div>
-      `,
-    }),
+    emailTemplates.jccSupplierDispatch,
     [{
       voucherRef,
       supplierName,
@@ -743,17 +752,7 @@ const sendSupplierAckReceiptEmail = async ({ recipientEmail, voucherId, supplier
 
   return sendEmail(
     recipientEmail,
-    (payload) => ({
-      subject: `Confirmation: ${payload.voucherRef} marked as ${payload.actionLabel}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937; line-height: 1.6;">
-          <p>Dear ${escapeHtml(payload.supplierName || 'Supplier')},</p>
-          <p>We have recorded your response for <strong>${escapeHtml(payload.voucherRef)}</strong> as <strong>${escapeHtml(payload.actionLabel)}</strong>.</p>
-          ${payload.remarks ? `<p><strong>Remarks:</strong> ${escapeHtml(payload.remarks)}</p>` : ''}
-          <p>Thank you.</p>
-        </div>
-      `,
-    }),
+    emailTemplates.jccSupplierAckReceipt,
     [{ voucherRef, supplierName, actionLabel, remarks }],
     {
       entityType: 'supplier_ack',
@@ -783,21 +782,7 @@ const sendInternalSupplierAckEmails = async ({ voucher, action, remarks, supplie
   for (const recipient of recipients) {
     const result = await sendEmail(
       recipient.email,
-      (payload) => ({
-        subject: `${payload.voucherRef} supplier response: ${payload.actionLabel}`,
-        html: `
-          <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937; line-height: 1.6;">
-            <p>Dear ${escapeHtml(payload.recipientName || 'Team')},</p>
-            <p>Supplier response has been captured for <strong>${escapeHtml(payload.voucherRef)}</strong>.</p>
-            <table style="border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px;">
-              <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Action</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.actionLabel)}</td></tr>
-              <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Supplier</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.supplierName || '-')}</td></tr>
-              <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Supplier Email</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.supplierEmail || '-')}</td></tr>
-              ${payload.remarks ? `<tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Remarks</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${escapeHtml(payload.remarks)}</td></tr>` : ''}
-            </table>
-          </div>
-        `,
-      }),
+      emailTemplates.jccSupplierAckInternal,
       [{
         recipientName: recipient.name,
         voucherRef,
@@ -1387,6 +1372,8 @@ router.post('/extract-pdf', authenticateToken, upload.single('invoice'), async (
     // ─── Auto-derive basicAmount and grossAmount from line items if not already set ───
     // This handles vendors (e.g. Hornbill) whose PDFs don't carry explicit TAXABLE AMOUNT labels
     const nonSummaryItems = (extraction.lineItems || []).filter(item => !item.isSummary);
+    // Told to the form, so an estimate is never shown as something read off the invoice.
+    const estimated = { amount: false, basicAmount: false };
     if (nonSummaryItems.length > 0) {
         const itemsSum = nonSummaryItems.reduce((sum, item) => {
             const raw = String(item.amount || '').replace(/[₹,\s]/g, '');
@@ -1397,10 +1384,12 @@ router.post('/extract-pdf', authenticateToken, upload.single('invoice'), async (
             // Set basicAmount from line items sum if not already provided
             if (!extraction.basicAmount || parseFloat(extraction.basicAmount) <= 0) {
                 extraction.basicAmount = itemsSum.toFixed(2);
+                estimated.basicAmount = true;
             }
             // Set gross amount if not already provided: basic + 18% GST
             if (!extraction.amount || parseFloat(extraction.amount) <= 0) {
                 extraction.amount = (parseFloat(extraction.basicAmount) * 1.18).toFixed(2);
+                estimated.amount = true;
             }
         }
     }
@@ -1413,7 +1402,8 @@ router.post('/extract-pdf', authenticateToken, upload.single('invoice'), async (
       date: extraction.date || '',
       poNumber: extraction.poNumber || '',
       rawText: extraction.rawText || '',
-      lineItems: extraction.lineItems || []
+      lineItems: extraction.lineItems || [],
+      estimated
     });
   } catch (error) {
     console.error('JCC PDF extraction API error:', error);
@@ -1624,26 +1614,8 @@ router.post('/create-voucher', authenticateToken, authorizeRoles('initiator', 'u
     // ── Backend PO Budget Guard ──────────────────────────────────────────────────
     // Block submission entirely if the selected PO has exceeded its budget,
     // OR if this new claim would push it over. Server-side safety net.
-    if (poNumber) {
-      const poRow = db.prepare(`SELECT CAST(total_budget AS REAL) as totalBudget FROM purchase_orders WHERE po_number = ? AND status != 'closed' LIMIT 1`).get(poNumber);
-      if (poRow) {
-        // Gross on both sides — the running total here and thisClaimAmount below.
-        // Counting basic would let a claim through whose GST takes the PO over.
-        const usedRow = db.prepare(`SELECT COALESCE(SUM(CAST(COALESCE(NULLIF(gross_amount, ''), basic_amount) AS REAL)), 0) as usedAmount FROM voucher_requests WHERE po_number = ? AND status != 'rejected'`).get(poNumber);
-        const totalBudget = poRow.totalBudget || 0;
-        const usedAmount = usedRow?.usedAmount || 0;
-        const thisClaimAmount = parseFloat(grossAmount) || parseFloat(basicAmount) || 0;
-        // Block if already exceeded OR if this claim would push it over
-        if (totalBudget > 0 && (usedAmount >= totalBudget || (usedAmount + thisClaimAmount) > totalBudget)) {
-          const remaining = totalBudget - usedAmount;
-          return res.status(400).json({
-            error: usedAmount >= totalBudget
-              ? `PO ${poNumber} has already exceeded its approved budget (Used: ₹${usedAmount.toFixed(2)}, Total: ₹${totalBudget.toFixed(2)}). Please select a different PO.`
-              : `This claim (₹${thisClaimAmount.toFixed(2)}) would exceed the PO budget. Remaining: ₹${remaining.toFixed(2)}, Total: ₹${totalBudget.toFixed(2)}. Please select a different PO or reduce the amount.`
-          });
-        }
-      }
-    }
+    const budgetError = poBudgetError(poNumber, claimAmountOf(grossAmount, basicAmount));
+    if (budgetError) return res.status(400).json({ error: budgetError });
 
     const buyerName = poRecord?.buyer_name || '';
     const buyerEmail = poRecord?.buyer_email || '';
@@ -2734,6 +2706,196 @@ const authorizeApprover = (req, voucher, level) => {
   return { code: 403, error: 'This claim is assigned to a different approver.' };
 };
 
+// Everything that follows a Level 1 approval: the claimant's and approver's emails, the final
+// approver's email (with their own one-click link) and the in-app notices. Shared by the portal
+// button and the email button so the two can never send different things.
+const sendLevel1ApprovedNotifications = ({ voucher, approver }) => {
+  try {
+    const creator = db.prepare('SELECT id, name, email, ps_number FROM users WHERE id = ?').get(voucher.user_id);
+    const voucherData = {
+      voucherRequestId: `JCC${String(voucher.id).padStart(4, '0')}`,
+      supplier: voucher.supplier,
+      invoiceNumber: voucher.invoice_number,
+      invoiceDate: voucher.invoice_date,
+      department: voucher.department,
+      basicAmount: voucher.basic_amount,
+      grossAmount: voucher.gross_amount,
+      poNumber: voucher.po_number,
+      claimedBy: voucher.claimed_by,
+      natureOfExpenses: voucher.nature_of_expenses,
+      expenseBookingLocation: voucher.expense_booking_location,
+      creatorPsNumber: creator ? creator.ps_number : '',
+      approver1Name: voucher.approver1_name,
+      approver2Name: voucher.approver2_name
+    };
+
+    // Email: creator (level 1 approved) + approver (confirmation)
+    notifyVoucherApproved(voucherData, approver, creator, 'Level 1 Manager')
+      .then(results => console.log('[Email] Level 1 approval notifications sent:', results))
+      .catch(err => console.error('[Email] Level 1 approval notification error:', err));
+
+    // Email + in-app: notify Final Approver (their turn now)
+    if (voucher.approver2_name) {
+      const nextApprover = findUserByName(voucher.approver2_name);
+      if (nextApprover) {
+        // One-click approve link for the Final Approver (Level 2)
+        const nextApproverData = { ...voucherData, approveLink: approvalLink(voucher.id, 2, nextApprover.id) };
+        notifyNextApprover(nextApproverData, creator, nextApprover)
+          .then(result => console.log('[Email] Final approver notified:', result))
+          .catch(err => console.error('[Email] Final approver notification error:', err));
+
+        // In-app for final approver
+        db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
+          .run(
+            nextApprover.id,
+            'Action Required: JCC Final Approval',
+            `JCC ${voucherData.voucherRequestId} from ${creator ? creator.name : 'user'} has passed Level 1 and needs your final approval.`,
+            'warning'
+          );
+      }
+    }
+
+    // In-app for creator: level 1 approved
+    if (creator) {
+      db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
+        .run(
+          creator.id,
+          'JCC Approved at Level 1',
+          `Your JCC ${voucherData.voucherRequestId} has been approved by ${approver?.name || 'the manager'} (Level 1 Manager) and is now pending Final Approval.`,
+          'info'
+        );
+    }
+  } catch (emailError) {
+    console.error('Error sending Level 1 approval emails/notifications:', emailError);
+  }
+};
+
+// Everything that follows the FINAL approval, run in the background so the approver never waits on
+// mail or PDFs: initiator + manager notice, the approver's confirmation, the in-app notice and the
+// buyer's email with the JCC PDF (and invoice) attached. Shared by the portal button and the email button.
+const runFinalApprovalFollowUps = async ({ voucher, approver, actorName }) => {
+  try {
+    const creator = db.prepare('SELECT id, name, email, ps_number FROM users WHERE id = ?').get(voucher.user_id);
+    const manager = voucher.approver1_name ? findUserByName(voucher.approver1_name) : null;
+    const appBaseUrl = (process.env.APP_BASE_URL || '').replace(/\/$/, '');
+
+    // Re-read the stored jcc_number so emails always show the correct number
+    const updatedVoucher = db.prepare('SELECT jcc_number FROM voucher_requests WHERE id = ?').get(voucher.id);
+    const jccDisplayId = updatedVoucher?.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`;
+
+    const voucherData = {
+      voucherId: voucher.id,
+      voucherRequestId: jccDisplayId,
+      supplier: voucher.supplier,
+      invoiceNumber: voucher.invoice_number,
+      invoiceDate: voucher.invoice_date,
+      department: voucher.department,
+      basicAmount: voucher.basic_amount,
+      grossAmount: voucher.gross_amount,
+      poNumber: voucher.po_number,
+      claimedBy: voucher.claimed_by,
+      natureOfExpenses: voucher.nature_of_expenses,
+      expenseBookingLocation: voucher.expense_booking_location,
+      jccLink: appBaseUrl ? `${appBaseUrl}/api/jcc/download-jcc-pdf/${voucher.id}` : '',
+      creatorPsNumber: creator ? creator.ps_number : '',
+      approver1Name: voucher.approver1_name,
+      approver2Name: voucher.approver2_name
+    };
+
+    // Email: initiator + manager (final approved notice) and final approver (confirmation)
+    notifyVoucherApproved(voucherData, approver, creator, 'Final Approver', manager)
+      .then(results => console.log('[Email] Level 2 approval notifications sent:', results))
+      .catch(err => console.error('[Email] Level 2 approval notification error:', err));
+
+    // In-app notification for creator
+    if (creator) {
+      try {
+        db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
+          .run(
+            creator.id,
+            'JCC Successfully Approved! ✓',
+            `Your JCC ${jccDisplayId} (${voucher.supplier}, ₹${voucher.basic_amount}) has been fully approved by ${actorName}. You can now download the JCC PDF.`,
+            'success'
+          );
+      } catch (notifError) {
+        console.error('[approve-level-2] In-app notification error:', notifError);
+      }
+    }
+
+    // Buyer email with PDF attachment (only if buyer_email is present)
+    const buyerEmail = String(voucher.buyer_email || '').trim();
+    if (buyerEmail) {
+      let pdfArtifact = null;
+      try {
+        pdfArtifact = await createVoucherPdfArtifact(voucher.id);
+
+        // The JCC PDF, plus the invoice the claimant uploaded when raising it. The
+        // buyer has no access to this system, so the mail is the only place they can
+        // see the source document the JCC was built from.
+        const buyerAttachments = [{
+          filename: pdfArtifact.downloadFilename,
+          path: pdfArtifact.pdfPath
+        }];
+
+        // Attach the invoice only when the file is really on disk. A missing or
+        // deleted upload must not throw here — that would cost the buyer the JCC
+        // PDF as well, which is worse than sending it without the invoice.
+        const invoiceFile = String(voucher.attachment_path || '').trim();
+        if (invoiceFile) {
+          // Stored as a bare filename by the upload handler; the directory is fixed.
+          const invoicePath = path.join(__dirname, '../../uploads/vouchers', path.basename(invoiceFile));
+          if (fs.existsSync(invoicePath)) {
+            // Named for the buyer, not by the internal 'voucher-<timestamp>' filename.
+            const ext = path.extname(invoicePath) || '.pdf';
+            const invoiceLabel = String(voucher.invoice_number || '').trim().replace(/[^A-Za-z0-9._-]+/g, '_');
+            buyerAttachments.push({
+              filename: `Invoice-${invoiceLabel || jccDisplayId}${ext}`,
+              path: invoicePath
+            });
+          } else {
+            console.warn(`[Email] Buyer notice ${jccDisplayId}: invoice file missing on disk (${invoiceFile}); sending JCC PDF only`);
+          }
+        }
+
+        const buyerPayload = {
+          buyerName: voucher.buyer_name || 'Buyer',
+          poNumber: voucher.po_number || '-',
+          supplier: voucher.supplier || '-',
+          amount: voucher.basic_amount || '-',
+          invoiceNumber: voucher.invoice_number || '-',
+          jccId: jccDisplayId,
+          pdfLink: voucherData.jccLink || '',
+          hasInvoice: buyerAttachments.length > 1
+        };
+
+        await sendEmail(
+          buyerEmail,
+          emailTemplates.jccBuyerApproved,
+          [buyerPayload],
+          {
+            entityType: 'buyer_notice',
+            entityId: jccDisplayId,
+            templateName: 'buyerJccApproved',
+            attachments: buyerAttachments
+          }
+        );
+      } catch (buyerEmailError) {
+        console.error('[Email] Buyer approval email error:', buyerEmailError);
+      } finally {
+        try {
+          if (pdfArtifact?.pdfPath && fs.existsSync(pdfArtifact.pdfPath)) {
+            fs.unlinkSync(pdfArtifact.pdfPath);
+          }
+        } catch (cleanupError) {
+          console.error('Error deleting buyer PDF attachment:', cleanupError);
+        }
+      }
+    }
+  } catch (bgError) {
+    console.error('[approve-level-2] Background post-processing error (approval already saved):', bgError);
+  }
+};
+
 // Approve voucher at Level 1
 router.post('/approve-level-1/:id', authenticateToken, authorizeRoles('manager'), (req, res) => {
   try {
@@ -2766,65 +2928,7 @@ router.post('/approve-level-1/:id', authenticateToken, authorizeRoles('manager')
       WHERE id = ?
     `).run(remark, voucherId);
 
-    try {
-      const creator = db.prepare('SELECT id, name, email, ps_number FROM users WHERE id = ?').get(voucher.user_id);
-      const approver = { name: req.user.name, email: req.user.email };
-      const voucherData = {
-        voucherRequestId: `JCC${String(voucher.id).padStart(4, '0')}`,
-        supplier: voucher.supplier,
-        invoiceNumber: voucher.invoice_number,
-        invoiceDate: voucher.invoice_date,
-        department: voucher.department,
-        basicAmount: voucher.basic_amount,
-        grossAmount: voucher.gross_amount,
-        poNumber: voucher.po_number,
-        claimedBy: voucher.claimed_by,
-        natureOfExpenses: voucher.nature_of_expenses,
-        expenseBookingLocation: voucher.expense_booking_location,
-        creatorPsNumber: creator ? creator.ps_number : '',
-        approver1Name: voucher.approver1_name,
-        approver2Name: voucher.approver2_name
-      };
-
-      // Email: creator (level 1 approved) + approver (confirmation)
-      notifyVoucherApproved(voucherData, approver, creator, 'Level 1 Manager')
-        .then(results => console.log('[Email] Level 1 approval notifications sent:', results))
-        .catch(err => console.error('[Email] Level 1 approval notification error:', err));
-
-      // Email + in-app: notify Final Approver (their turn now)
-      if (voucher.approver2_name) {
-        const nextApprover = findUserByName(voucher.approver2_name);
-        if (nextApprover) {
-          // One-click approve link for the Final Approver (Level 2)
-          const nextApproverData = { ...voucherData, approveLink: approvalLink(voucher.id, 2, nextApprover.id) };
-          notifyNextApprover(nextApproverData, creator, nextApprover)
-            .then(result => console.log('[Email] Final approver notified:', result))
-            .catch(err => console.error('[Email] Final approver notification error:', err));
-
-          // In-app for final approver
-          db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
-            .run(
-              nextApprover.id,
-              'Action Required: JCC Final Approval',
-              `JCC ${voucherData.voucherRequestId} from ${creator ? creator.name : 'user'} has passed Level 1 and needs your final approval.`,
-              'warning'
-            );
-        }
-      }
-
-      // In-app for creator: level 1 approved
-      if (creator) {
-        db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
-          .run(
-            creator.id,
-            'JCC Approved at Level 1',
-            `Your JCC ${voucherData.voucherRequestId} has been approved by ${req.user.name} (Level 1 Manager) and is now pending Final Approval.`,
-            'info'
-          );
-      }
-    } catch (emailError) {
-      console.error('Error sending Level 1 approval emails/notifications:', emailError);
-    }
+    sendLevel1ApprovedNotifications({ voucher, approver: { name: req.user.name, email: req.user.email } });
 
     res.json({ message: 'Voucher approved by Approver 1, moved to Approver 2' });
   } catch (error) {
@@ -2894,147 +2998,7 @@ router.post('/approve-level-2/:id', authenticateToken, authorizeRoles('final_app
     });
 
     // ── STEP 4: Background post-processing (fire-and-forget) ─────────────────
-    // Wrapped in an async IIFE so any failure here NEVER affects the response above.
-    (async () => {
-      try {
-        const creator = db.prepare('SELECT id, name, email, ps_number FROM users WHERE id = ?').get(voucher.user_id);
-        const manager = voucher.approver1_name ? findUserByName(voucher.approver1_name) : null;
-        const approver = { name: req.user.name, email: req.user.email };
-        const appBaseUrl = (process.env.APP_BASE_URL || '').replace(/\/$/, '');
-
-        // Re-read the stored jcc_number so emails always show the correct number
-        const updatedVoucher = db.prepare('SELECT jcc_number FROM voucher_requests WHERE id = ?').get(voucherId);
-        const jccDisplayId = updatedVoucher?.jcc_number || `JCC${String(voucher.id).padStart(4, '0')}`;
-
-        const voucherData = {
-          voucherId: voucher.id,
-          voucherRequestId: jccDisplayId,
-          supplier: voucher.supplier,
-          invoiceNumber: voucher.invoice_number,
-          invoiceDate: voucher.invoice_date,
-          department: voucher.department,
-          basicAmount: voucher.basic_amount,
-          grossAmount: voucher.gross_amount,
-          poNumber: voucher.po_number,
-          claimedBy: voucher.claimed_by,
-          natureOfExpenses: voucher.nature_of_expenses,
-          expenseBookingLocation: voucher.expense_booking_location,
-          jccLink: appBaseUrl ? `${appBaseUrl}/api/jcc/download-jcc-pdf/${voucher.id}` : '',
-          creatorPsNumber: creator ? creator.ps_number : '',
-          approver1Name: voucher.approver1_name,
-          approver2Name: voucher.approver2_name
-        };
-
-        // Email: initiator + manager (final approved notice) and final approver (confirmation)
-        notifyVoucherApproved(voucherData, approver, creator, 'Final Approver', manager)
-          .then(results => console.log('[Email] Level 2 approval notifications sent:', results))
-          .catch(err => console.error('[Email] Level 2 approval notification error:', err));
-
-        // In-app notification for creator
-        if (creator) {
-          try {
-            db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
-              .run(
-                creator.id,
-                'JCC Successfully Approved! ✓',
-                `Your JCC ${jccDisplayId} (${voucher.supplier}, ₹${voucher.basic_amount}) has been fully approved by ${req.user.name}. You can now download the JCC PDF.`,
-                'success'
-              );
-          } catch (notifError) {
-            console.error('[approve-level-2] In-app notification error:', notifError);
-          }
-        }
-
-        // Buyer email with PDF attachment (only if buyer_email is present)
-        const buyerEmail = String(voucher.buyer_email || '').trim();
-        if (buyerEmail) {
-          let pdfArtifact = null;
-          try {
-            pdfArtifact = await createVoucherPdfArtifact(voucher.id);
-
-            // The JCC PDF, plus the invoice the claimant uploaded when raising it. The
-            // buyer has no access to this system, so the mail is the only place they can
-            // see the source document the JCC was built from.
-            const buyerAttachments = [{
-              filename: pdfArtifact.downloadFilename,
-              path: pdfArtifact.pdfPath
-            }];
-
-            // Attach the invoice only when the file is really on disk. A missing or
-            // deleted upload must not throw here — that would cost the buyer the JCC
-            // PDF as well, which is worse than sending it without the invoice.
-            const invoiceFile = String(voucher.attachment_path || '').trim();
-            if (invoiceFile) {
-              // Stored as a bare filename by the upload handler; the directory is fixed.
-              const invoicePath = path.join(__dirname, '../../uploads/vouchers', path.basename(invoiceFile));
-              if (fs.existsSync(invoicePath)) {
-                // Named for the buyer, not by the internal 'voucher-<timestamp>' filename.
-                const ext = path.extname(invoicePath) || '.pdf';
-                const invoiceLabel = String(voucher.invoice_number || '').trim().replace(/[^A-Za-z0-9._-]+/g, '_');
-                buyerAttachments.push({
-                  filename: `Invoice-${invoiceLabel || jccDisplayId}${ext}`,
-                  path: invoicePath
-                });
-              } else {
-                console.warn(`[Email] Buyer notice ${jccDisplayId}: invoice file missing on disk (${invoiceFile}); sending JCC PDF only`);
-              }
-            }
-
-            const buyerPayload = {
-              buyerName: voucher.buyer_name || 'Buyer',
-              poNumber: voucher.po_number || '-',
-              supplier: voucher.supplier || '-',
-              amount: voucher.basic_amount || '-',
-              invoiceNumber: voucher.invoice_number || '-',
-              jccId: jccDisplayId,
-              pdfLink: voucherData.jccLink || '',
-              hasInvoice: buyerAttachments.length > 1
-            };
-
-            await sendEmail(
-              buyerEmail,
-              (payload) => ({
-                subject: `${payload.jccId} approved for PO ${payload.poNumber}`,
-                html: `
-                  <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; color: #1f2937; line-height: 1.6;">
-                    <p>Dear ${payload.buyerName},</p>
-                    <p><strong>${payload.jccId}</strong> has been approved against PO <strong>${payload.poNumber}</strong>.</p>
-                    <table style="border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px;">
-                      <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Supplier</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${payload.supplier}</td></tr>
-                      <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Invoice Number</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">${payload.invoiceNumber}</td></tr>
-                      <tr><td style="padding: 6px 10px; border: 1px solid #e5e7eb;"><strong>Amount</strong></td><td style="padding: 6px 10px; border: 1px solid #e5e7eb;">INR ${payload.amount}</td></tr>
-                    </table>
-                    <p>${payload.hasInvoice
-                      ? 'The JCC PDF and the supplier invoice it was raised against are attached for your reference.'
-                      : 'JCC PDF is attached for your reference.'}</p>
-                    ${payload.pdfLink ? `<p>Download link: <a href="${payload.pdfLink}" style="color:#2563eb;">${payload.jccId} PDF</a></p>` : ''}
-                  </div>
-                `
-              }),
-              [buyerPayload],
-              {
-                entityType: 'buyer_notice',
-                entityId: jccDisplayId,
-                templateName: 'buyerJccApproved',
-                attachments: buyerAttachments
-              }
-            );
-          } catch (buyerEmailError) {
-            console.error('[Email] Buyer approval email error:', buyerEmailError);
-          } finally {
-            try {
-              if (pdfArtifact?.pdfPath && fs.existsSync(pdfArtifact.pdfPath)) {
-                fs.unlinkSync(pdfArtifact.pdfPath);
-              }
-            } catch (cleanupError) {
-              console.error('Error deleting buyer PDF attachment:', cleanupError);
-            }
-          }
-        }
-      } catch (bgError) {
-        console.error('[approve-level-2] Background post-processing error (approval already saved):', bgError);
-      }
-    })();
+    runFinalApprovalFollowUps({ voucher, approver: { name: req.user.name, email: req.user.email }, actorName: req.user.name });
 
   } catch (error) {
     console.error('Error approving level 2:', error);
@@ -3216,6 +3180,14 @@ router.post('/vouchers/:id/resubmit', authenticateToken, upload.single('attachme
     if (!poCheck.ok) return res.status(400).json({ error: poCheck.error });
     const resolvedPo = poCheck.poNumber;
 
+    const budgetError = poBudgetErrorForEdit(voucher, resolvedPo,
+      claimAmountOf(gross_amount || voucher.gross_amount, basic_amount || voucher.basic_amount));
+    if (budgetError) {
+      // the replacement invoice was saved on arrival; nothing will point at it
+      if (req.file) fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: budgetError });
+    }
+
     // Worked out here, while `voucher` still holds the pre-edit values.
     const corrections = describeVoucherChanges(voucher, {
       gross_amount: gross_amount || voucher.gross_amount,
@@ -3227,6 +3199,12 @@ router.post('/vouchers/:id/resubmit', authenticateToken, upload.single('attachme
       attachmentReplaced: Boolean(req.file),
     });
     const correctionSummary = corrections.length ? JSON.stringify(corrections) : null;
+
+    // The update below wipes the approvers' remarks, so the reason for rejecting is copied first.
+    // A recalled claim was not rejected: nothing from an earlier round is carried over.
+    const rejectedAt = voucher.status !== 'rejected' ? null
+      : voucher.approver2_status === 'rejected' ? 2
+        : voucher.approver1_status === 'rejected' ? 1 : null;
 
     // Update voucher and reset approval status
     db.prepare(`
@@ -3280,6 +3258,9 @@ router.post('/vouchers/:id/resubmit', authenticateToken, upload.single('attachme
                                     THEN buyer_ack_note ELSE prior_buyer_ack_note END,
         -- What this resubmission actually changed, so the buyer can see it on screen
         -- and not only in the email.
+        prior_reject_level = ?,
+        prior_reject_note = ?,
+        prior_reject_at = ?,
         last_correction_summary = ?,
         last_corrected_at = datetime('now'),
         last_corrected_by = ?,
@@ -3298,6 +3279,9 @@ router.post('/vouchers/:id/resubmit', authenticateToken, upload.single('attachme
       project_code !== undefined ? (String(project_code).trim() || null) : voucher.project_code,
       // NULL when no file was uploaded, which the COALESCE above reads as "keep".
       req.file ? req.file.filename : null,
+      rejectedAt,
+      rejectedAt ? voucher[`approver${rejectedAt}_remark`] : null,
+      rejectedAt ? voucher[`approver${rejectedAt}_date`] : null,
       // These two match the last_correction_summary / last_corrected_by placeholders,
       // which sit after attachment_path in the statement above.
       correctionSummary,
@@ -3431,12 +3415,7 @@ router.post('/request-info/:id', authenticateToken, authorizeRoles('manager', 'f
         .run(creator.id, 'More info needed on your JCC', `${req.user.name} needs more info on ${jccId}: "${note}"`, 'warning');
       if (creator.email) {
         try {
-          sendEmail(creator.email, () => ({
-            subject: `${jccId} — More information needed before approval`,
-            html: `<p><strong>${req.user.name}</strong> has requested more information on <strong>${jccId}</strong> before approving it:</p>
-                   <blockquote style="border-left:3px solid #f59e0b; padding-left:12px; color:#334155;">${note}</blockquote>
-                   <p>Please open the portal, update the claim if needed, and resend it — your claim is preserved and goes straight back to the same approver.</p>`,
-          }), [voucher], { entityType: 'jcc', entityId: jccId, templateName: 'jccInfoRequested' })
+          sendEmail(creator.email, emailTemplates.jccInfoRequested, [{ jccId, requesterName: req.user.name, note }], { entityType: 'jcc', entityId: jccId, templateName: 'jccInfoRequested' })
             .catch(err => console.error('[Email] info-request failed:', err));
         } catch (e) { console.error('[Email] info-request error:', e); }
       }
@@ -3479,16 +3458,22 @@ router.post('/vouchers/:id/respond-info', authenticateToken, (req, res) => {
       invoice_number: invoice_number || voucher.invoice_number,
     };
 
+    const budgetError = poBudgetErrorForEdit(voucher, merged.po_number, claimAmountOf(merged.gross_amount, merged.basic_amount));
+    if (budgetError) return res.status(400).json({ error: budgetError });
+
+    // Shown to the approver with the answer. Stored even when empty: "[]" means nothing changed.
+    const answerChanges = JSON.stringify(describeVoucherChanges(voucher, { ...merged, project_code: voucher.project_code }));
+
     if (returnLevel === 2) {
-      db.prepare(`UPDATE voucher_requests SET description=?, gross_amount=?, basic_amount=?, gst_rate=?, po_number=?, invoice_number=?, info_response_note=?, status='pending_approval_2', current_approval_level=2, approver2_status='pending', approver2_remark=NULL, approver2_date=NULL, approval_nonce=COALESCE(approval_nonce,0)+1 WHERE id=?`)
+      db.prepare(`UPDATE voucher_requests SET description=?, gross_amount=?, basic_amount=?, gst_rate=?, po_number=?, invoice_number=?, info_response_note=?, info_response_changes=?, info_responded_by=?, info_responded_at=datetime('now'), status='pending_approval_2', current_approval_level=2, approver2_status='pending', approver2_remark=NULL, approver2_date=NULL, approval_nonce=COALESCE(approval_nonce,0)+1 WHERE id=?`)
         .run(merged.description, merged.gross_amount, merged.basic_amount,
              deriveGstRate(merged.basic_amount, merged.gross_amount),
-             merged.po_number, merged.invoice_number, note, voucherId);
+             merged.po_number, merged.invoice_number, note, answerChanges, req.user.name, voucherId);
     } else {
-      db.prepare(`UPDATE voucher_requests SET description=?, gross_amount=?, basic_amount=?, gst_rate=?, po_number=?, invoice_number=?, info_response_note=?, status='pending_approval_1', current_approval_level=1, approver1_status='pending', approver1_remark=NULL, approver1_date=NULL, approval_nonce=COALESCE(approval_nonce,0)+1 WHERE id=?`)
+      db.prepare(`UPDATE voucher_requests SET description=?, gross_amount=?, basic_amount=?, gst_rate=?, po_number=?, invoice_number=?, info_response_note=?, info_response_changes=?, info_responded_by=?, info_responded_at=datetime('now'), status='pending_approval_1', current_approval_level=1, approver1_status='pending', approver1_remark=NULL, approver1_date=NULL, approval_nonce=COALESCE(approval_nonce,0)+1 WHERE id=?`)
         .run(merged.description, merged.gross_amount, merged.basic_amount,
              deriveGstRate(merged.basic_amount, merged.gross_amount),
-             merged.po_number, merged.invoice_number, note, voucherId);
+             merged.po_number, merged.invoice_number, note, answerChanges, req.user.name, voucherId);
     }
 
     const approverName = returnLevel === 2 ? voucher.approver2_name : voucher.approver1_name;
@@ -3560,12 +3545,7 @@ router.post('/vouchers/:id/remind', authenticateToken, (req, res) => {
     // Best-effort email
     if (approver.email) {
       try {
-        sendEmail(approver.email, () => ({
-          subject: `Reminder: ${jccId} is still pending your approval`,
-          html: `<p><strong>${req.user.name}</strong> is waiting on <strong>${jccId}</strong>, which is still pending your ${level === 2 ? 'final ' : ''}approval.</p>
-                 <p>Supplier: ${voucher.supplier || '-'} · Amount: ₹${Number(voucher.basic_amount || 0).toLocaleString('en-IN')}</p>
-                 <p>Please review it in the portal when you get a moment.</p>`,
-        }), [voucher], { entityType: 'jcc', entityId: jccId, templateName: 'jccManualReminder' })
+        sendEmail(approver.email, emailTemplates.jccManualReminder, [{ jccId, requesterName: req.user.name, level, supplier: voucher.supplier, amount: voucher.basic_amount }], { entityType: 'jcc', entityId: jccId, templateName: 'jccManualReminder' })
           .catch(err => console.error('[Email] manual reminder failed:', err));
       } catch (e) { console.error('[Email] manual reminder error:', e); }
     }
@@ -4723,6 +4703,12 @@ router.get('/approval-link/:token', (req, res) => {
     level: payload.level,
     levelLabel: payload.level === 1 ? 'Level 1 (Manager) Approval' : 'Final Approval',
     approverName: approver?.name || null,
+    // How the claim came back, if it did (read by claimRound). Only through a link that still works.
+    history: notActionable ? null : Object.fromEntries([
+      'status', 'claimed_by', 'info_request_note', 'info_request_by', 'info_request_at', 'info_response_note', 'info_response_changes',
+      'info_responded_by', 'info_responded_at', 'last_corrected_at', 'last_corrected_by', 'last_correction_summary',
+      'prior_reject_level', 'prior_reject_note', 'prior_reject_at',
+    ].map((key) => [key, voucher[key]])),
     voucher: {
       id: voucher.id,
       supplier: voucher.supplier,
@@ -4791,42 +4777,22 @@ router.post('/approve-via-link/:token', (req, res) => {
 
   try {
     const approverUser = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(payload.approverId);
-    const creator = db.prepare('SELECT id, name, email, ps_number FROM users WHERE id = ?').get(voucher.user_id);
 
     if (payload.level === 1) {
       db.prepare(`UPDATE voucher_requests SET approver1_status='approved', approver1_remark=?, approver1_date=datetime('now'), approver2_status='pending', current_approval_level=2, status='pending_approval_2' WHERE id=?`)
         .run('Approved via email link', voucher.id);
-      // Notify the final approver (in-app + email w/ their own one-click link)
-      if (voucher.approver2_name) {
-        const nextApprover = findUserByName(voucher.approver2_name);
-        if (nextApprover) {
-          db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
-            .run(nextApprover.id, 'Action Required: JCC Final Approval', `JCC ${jccId} has passed Level 1 and needs your final approval.`, 'warning');
-          try {
-            const voucherData = {
-              voucherId: voucher.id, voucherRequestId: jccId, supplier: voucher.supplier, invoiceNumber: voucher.invoice_number,
-              invoiceDate: voucher.invoice_date, department: voucher.department, basicAmount: voucher.basic_amount, grossAmount: voucher.gross_amount,
-              poNumber: voucher.po_number, claimedBy: voucher.claimed_by, approver1Name: voucher.approver1_name, approver2Name: voucher.approver2_name,
-              approveLink: approvalLink(voucher.id, 2, nextApprover.id),
-            };
-            notifyNextApprover(voucherData, creator, nextApprover).catch(err => console.error('[Email] next approver (via-link):', err));
-          } catch (e) { console.error('[via-link] next-approver email failed:', e); }
-        }
-      }
-      if (creator) {
-        db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
-          .run(creator.id, 'JCC Approved at Level 1', `Your JCC ${jccId} was approved by ${approverUser?.name || 'the manager'} (Level 1) and is pending Final Approval.`, 'info');
-      }
+      // Same emails and notices as approving in the portal: claimant, the approver's confirmation,
+      // and the final approver (with their own one-click link).
+      sendLevel1ApprovedNotifications({ voucher, approver: approverUser });
     } else {
       db.prepare(`UPDATE voucher_requests SET approver2_status='approved', approver2_remark=?, approver2_date=datetime('now'), current_approval_level=NULL, status='approved', payment_status='pending_payment' WHERE id=?`)
         .run('Approved via email link', voucher.id);
       try {
         insertPaymentLog({ voucherId: voucher.id, oldStatus: voucher.payment_status || 'awaiting_approval', newStatus: 'pending_payment', referenceNo: null, amount: voucher.basic_amount, remarks: 'Approved via email link (Level 2)', actionSource: 'approval_via_link_level_2', user: approverUser || { id: payload.approverId } });
       } catch (e) { console.error('[via-link] payment log failed:', e); }
-      if (creator) {
-        db.prepare(`INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)`)
-          .run(creator.id, 'JCC Fully Approved', `Your JCC ${jccId} has been fully approved.`, 'success');
-      }
+      // Same follow-ups as approving in the portal: initiator + manager notice, the approver's
+      // confirmation, the in-app notice and the buyer's email with the PDF attached.
+      runFinalApprovalFollowUps({ voucher, approver: approverUser, actorName: approverUser?.name || 'the final approver' });
     }
 
     const outcome = payload.level === 1

@@ -1,0 +1,141 @@
+/* ============================================================================
+   Navigation extras
+   1. The collapsed rail's expanding label  (Navbar.jsx -> .rail-fly)
+   2. The phone's floating bottom bar        (MobileDock.jsx -> .md-dock)
+   Loaded AFTER shell.css. All motion sits under prefers-reduced-motion: no-preference.
+   ============================================================================ */
+
+/* ---------- 1. The expanding label ---------- */
+.rail-fly {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 60;
+    padding: 9px 15px;
+    border-radius: 12px;
+    background: var(--surface, #fff);
+    color: var(--text-strong, #0f172a);
+    border: 1px solid var(--border, #dbe3ee);
+    box-shadow: 0 16px 34px -14px rgba(15, 23, 42, 0.5), 0 4px 10px -4px rgba(15, 23, 42, 0.2);
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+}
+.rail-fly[data-on='1'] { opacity: 1; }
+/* A small point toward the icon it belongs to. */
+.rail-fly::before {
+    content: '';
+    position: absolute;
+    left: -6px;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    margin-top: -5px;
+    background: var(--surface, #fff);
+    border-left: 1px solid var(--border, #dbe3ee);
+    border-bottom: 1px solid var(--border, #dbe3ee);
+    transform: rotate(45deg);
+}
+@media (max-width: 767px) { .rail-fly { display: none; } }
+
+@media (prefers-reduced-motion: no-preference) {
+    /* Between items it glides; the first time (data-fresh) it grows out of the icon instead. */
+    .rail-fly { transition: transform 190ms var(--dx-ease-out, cubic-bezier(0.2, 0.8, 0.3, 1)), opacity 130ms ease-out; }
+    .rail-fly[data-fresh='1'] { transition: opacity 130ms ease-out; }
+    .rail-fly[data-on='1'][data-fresh='1'] { animation: rail-fly-grow 300ms var(--dx-ease-out, ease-out); }
+    @keyframes rail-fly-grow {
+        from { clip-path: inset(0 100% 0 0 round 12px); opacity: 0; }
+        to { clip-path: inset(0 0 0 0 round 12px); opacity: 1; }
+    }
+}
+
+/* ---------- 3. The 'floating' layout on desktop: the sidebar becomes a drawer ---------- */
+.nav-floating .sb { width: 260px; transform: translateX(-100%); }
+.nav-floating .sb.is-open { transform: none; }
+.nav-floating .sb-collapse { display: inline-flex; }
+.sb-scrim.is-floating { position: fixed; inset: 0; z-index: 39; display: block; background: var(--sh-scrim); }
+@media (prefers-reduced-motion: no-preference) {
+    .nav-floating .sb { transition: transform 420ms var(--pill-ease, cubic-bezier(0.32, 0.72, 0, 1)); }
+}
+
+/* ---------- 4. The layout switch (top bar) ---------- */
+@media (max-width: 767px) { .navstyle-btn { display: none; } }
+.navstyle-pop {
+    position: fixed;
+    z-index: 1500;
+    width: 330px;
+    padding: 8px;
+    border-radius: 16px;
+    background: var(--surface, #fff);
+    border: 1px solid var(--border, #dbe3ee);
+    box-shadow: 0 26px 54px -20px rgba(15, 23, 42, 0.5), 0 8px 18px -8px rgba(15, 23, 42, 0.2);
+    transform-origin: top right;
+}
+.navstyle-title { padding: 6px 10px 8px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.navstyle-opt {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 10px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text-body, #334155);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.navstyle-opt:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.navstyle-opt:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.navstyle-opt.is-on { background: color-mix(in srgb, var(--primary) 12%, transparent); border-color: color-mix(in srgb, var(--primary) 30%, transparent); }
+.navstyle-opt-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.navstyle-opt-label { font-weight: 700; font-size: 0.92rem; color: var(--text-strong, #0f172a); }
+.navstyle-opt-hint { font-size: 0.76rem; color: var(--text-muted, #64748b); line-height: 1.3; }
+.navstyle-check { flex: none; color: var(--primary); opacity: 0; }
+.navstyle-opt.is-on .navstyle-check { opacity: 1; }
+
+/* A tiny drawing of each layout. */
+.ns-prev { position: relative; flex: none; width: 52px; height: 36px; border-radius: 7px; background: var(--surface-3, #f1f5f9); border: 1px solid var(--border, #dbe3ee); overflow: hidden; }
+.ns-prev i { position: absolute; background: var(--primary); border-radius: 3px; opacity: 0.85; }
+.ns-prev b { position: absolute; background: color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent); border-radius: 2px; }
+.ns-prev--sidebar i { left: 0; top: 0; bottom: 0; width: 15px; border-radius: 0; }
+.ns-prev--sidebar b { left: 20px; right: 6px; top: 8px; height: 5px; box-shadow: 0 9px 0 color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent), 0 18px 0 color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent); }
+.ns-prev--rail i { left: 0; top: 0; bottom: 0; width: 7px; border-radius: 0; }
+.ns-prev--rail b { left: 11px; right: 6px; top: 8px; height: 5px; box-shadow: 0 9px 0 color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent), 0 18px 0 color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent); }
+.ns-prev--floating i { left: 9px; right: 9px; bottom: 4px; height: 8px; border-radius: 5px; }
+.ns-prev--floating b { left: 8px; right: 8px; top: 7px; height: 5px; box-shadow: 0 9px 0 color-mix(in srgb, var(--text-muted, #64748b) 45%, transparent); }
+
+@media (prefers-reduced-motion: no-preference) {
+    .navstyle-pop { animation: navstyle-in 300ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)); }
+    @keyframes navstyle-in { from { opacity: 0; transform: translateY(-8px) scale(0.96); } }
+    .navstyle-opt { animation: navstyle-opt-in 280ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 50ms + 60ms); transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+    @keyframes navstyle-opt-in { from { opacity: 0; transform: translateY(6px); } }
+    .navstyle-check { transition: opacity 200ms ease-out, transform 280ms var(--dx-ease-snappy, ease-out); transform: scale(0.5); }
+    .navstyle-opt.is-on .navstyle-check { transform: none; }
+}
+
+/* ---------- 5. The bar-position chooser inside the Layout menu ---------- */
+@media (min-width: 768px) {
+    /* The position chooser inside the Layout menu. */
+    .navstyle-pos { margin: 6px 4px 2px; padding: 10px 6px 4px; border-top: 1px solid var(--border, #dbe3ee); }
+    .navstyle-pos-title { display: block; padding: 0 4px 8px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+    .navstyle-pos-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .navstyle-pos-btn {
+        display: flex; flex-direction: column; align-items: center; gap: 5px;
+        padding: 8px 2px 7px; border: 1px solid var(--border, #dbe3ee); border-radius: 10px;
+        background: transparent; color: var(--text-body, #334155); font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+    }
+    .navstyle-pos-btn:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+    .navstyle-pos-btn.is-on { background: color-mix(in srgb, var(--primary) 14%, transparent); border-color: color-mix(in srgb, var(--primary) 45%, transparent); color: var(--primary); }
+    .navstyle-pos-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .ns-pos { position: relative; width: 28px; height: 20px; border-radius: 4px; background: var(--surface-3, #f1f5f9); border: 1px solid var(--border, #dbe3ee); }
+    .ns-pos i { position: absolute; background: var(--primary); border-radius: 2px; }
+    .ns-pos--top i { left: 5px; right: 5px; top: 3px; height: 4px; }
+    .ns-pos--bottom i { left: 5px; right: 5px; bottom: 3px; height: 4px; }
+    .ns-pos--left i { left: 3px; top: 4px; bottom: 4px; width: 4px; }
+    .ns-pos--right i { right: 3px; top: 4px; bottom: 4px; width: 4px; }
+}

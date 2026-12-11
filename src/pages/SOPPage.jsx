@@ -51,14 +51,14 @@ const SECTIONS = [
         icon: Upload,
         iconBg: '#F0FDF4',
         iconColor: '#16A34A',
-        label: '📄 Upload Invoice',
-        title: 'Upload Invoice',
+        label: '📄 Assign Invoice',
+        title: 'Assign Invoice',
         subtitle: 'How to upload and submit an invoice for processing',
         roles: ['admin', 'initiator', 'user', 'vendor'],
         steps: [
             {
-                title: 'Navigate to Upload Invoice',
-                desc: 'Click "Upload Invoice" in the left sidebar navigation menu.',
+                title: 'Navigate to Assign Invoice',
+                desc: 'Click "Assign Invoice" in the left sidebar navigation menu.',
             },
             {
                 title: 'Select the Invoice File',

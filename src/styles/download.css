@@ -1,0 +1,61 @@
+/* ============================================================================
+   Download button and the page that flies off it (components/DownloadButton.jsx)
+   The button keeps its caller's look. Without motion there is no flight: the icon
+   shows a still ring, then the tick.
+   ============================================================================ */
+.dl-btn { position: relative; }
+
+/* The ring and tick take the icon's place and the label stays. A text-only button hides its label
+   instead: text-fill leaves `color` alone, so the ring still matches the button's text in every
+   theme and hover state, and nothing changes width. */
+.dl-btn[data-state] { cursor: default; }
+.dl-btn[data-mark='centre'] { -webkit-text-fill-color: transparent; }
+.dl-btn[data-state] > svg:not(.dl-mark) { opacity: 0; }
+.dl-btn > svg.dl-mark { position: absolute; margin: 0; overflow: visible; pointer-events: none; }
+.dl-ring-track, .dl-ring { fill: none; stroke: currentColor; stroke-width: 2.4; }
+.dl-ring-track { opacity: 0.25; }
+.dl-ring { stroke-linecap: round; stroke-dasharray: 16 35; transform-origin: 10px 10px; }
+.dl-disc { fill: #059669; }
+.dl-tick { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* the row's dimmed action stays fully lit while it is working */
+.vh-table tbody tr.dx-row .vh-slot:has(.dl-btn[data-state]) { opacity: 1; transform: none; }
+
+/* ---------- The flying page ---------- */
+.dl-flight { position: fixed; inset: 0; z-index: 100001; overflow: hidden; pointer-events: none; }
+.dl-page { position: absolute; left: 0; top: 0; opacity: 0; filter: drop-shadow(0 12px 14px rgba(15, 23, 42, 0.32)); }
+.dl-page.is-ghost { filter: none; }
+.dl-page.is-ghost .dl-sheet { background: #93c5fd; }
+.dl-page.is-ghost .dl-sheet > * { visibility: hidden; }
+.dl-page.is-ghost-1 .dl-sheet { opacity: 0.45; }
+.dl-page.is-ghost-2 .dl-sheet { opacity: 0.22; }
+
+/* paper is white in both themes */
+.dl-sheet {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+    width: 62px; height: 78px; padding: 9px 8px; border-radius: 7px; background: #fff;
+    clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 0 100%);
+}
+.dl-fold { position: absolute; top: 0; right: 0; width: 15px; height: 15px; background: #cbd5e1; border-bottom-left-radius: 5px; }
+.dl-kind { padding: 2px 5px; border-radius: 4px; font-size: 9px; font-weight: 800; line-height: 1.2; letter-spacing: 0.06em; color: #fff; background: #dc2626; }
+.dl-kind.is-img { background: #2563eb; }
+.dl-kind.is-file { background: #475569; }
+.dl-line { display: block; width: 100%; height: 3px; border-radius: 3px; background: #e2e8f0; }
+.dl-line.is-short { width: 62%; }
+.dl-tag { position: absolute; left: 4px; right: 4px; bottom: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 10px; font-weight: 800; color: #0f172a; }
+
+/* a ring where the page arrives */
+.dl-landing { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 3px solid #10b981; opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .dl-btn > svg:not(.dl-mark) { transition: translate 180ms ease-out; }
+    .dl-btn:hover:not(:disabled):not([data-state]) > svg { translate: 0 2px; }
+    .dl-ring { animation: dl-spin 700ms linear infinite; }
+    @keyframes dl-spin { to { transform: rotate(360deg); } }
+    .dl-disc { transform-origin: 10px 10px; animation: dl-pop 380ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+    @keyframes dl-pop { from { transform: scale(0.3); } }
+    .dl-tick { stroke-dasharray: 16; animation: dl-draw 340ms ease-out 140ms backwards; }
+    @keyframes dl-draw { from { stroke-dashoffset: 16; } }
+    .dl-landing { animation: dl-land 520ms ease-out forwards; }
+    @keyframes dl-land { 0% { opacity: 0.9; transform: scale(0.35); } 100% { opacity: 0; transform: scale(1.8); } }
+}

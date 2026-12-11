@@ -3,6 +3,10 @@ import { Search, Eye } from 'lucide-react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDate } from '../utils/datetime';
+import EmptyState from '../components/EmptyState';
+import DownloadButton from '../components/DownloadButton';
+import { SkeletonRows } from '../components/PageSkeleton';
+import UtilizationMeter from '../components/charts/UtilizationMeter';
 
 // The buyer's view of their own purchase orders.
 //
@@ -29,10 +33,6 @@ const STATUS_BADGE = {
     pending_approval_2: { cls: 'bg-amber-100 text-amber-800', label: 'Pending Final Approval' },
     recalled: { cls: 'bg-orange-100 text-orange-800', label: 'Recalled' },
 };
-
-// Utilisation drives the colour: a PO close to its ceiling is the thing a buyer needs to
-// notice without reading the numbers.
-const barTone = (pct) => (pct >= 90 ? '#DC2626' : pct >= 75 ? '#D97706' : '#16A34A');
 
 // Label/value pairs for the detail modal. Blank values are dropped rather than
 // shown as empty rows — a buyer checking a claim wants what IS there.
@@ -168,13 +168,13 @@ const BuyerPortalPage = () => {
             const res = await fetch(url, { headers: authHeaders() });
             if (!res.ok) {
                 const detail = await res.json().catch(() => ({}));
-                await dialog.alert(
+                dialog.alert(
                     detail.error
                         || (res.status === 404 && isInvoice
                             ? 'No invoice was attached to this claim.'
                             : `Could not download the file (error ${res.status}).`),
                     { title: 'Download failed', variant: 'error' });
-                return;
+                return false;
             }
             const blob = await res.blob();
             // Named for the reader, not by the internal 'voucher-<timestamp>' filename —
@@ -194,9 +194,11 @@ const BuyerPortalPage = () => {
             a.click();
             a.remove();
             setTimeout(() => window.URL.revokeObjectURL(objectUrl), 30000);
+            return true;
         } catch (e) {
-            await dialog.alert('Could not download the file. Check your connection and try again.',
+            dialog.alert('Could not download the file. Check your connection and try again.',
                 { title: 'Download failed', variant: 'error' });
+            return false;
         }
     };
 
@@ -282,24 +284,22 @@ const BuyerPortalPage = () => {
                         Purchase orders
                     </h3>
                     <div className="table-container table-scroll" style={{ maxHeight: '20rem' }}>
-                        <table className="table">
+                        <table className="table jcc-rows">
                             <thead>
                                 <tr>
                                     <th>PO Number</th><th>Vendor</th>
                                     <th style={{ textAlign: 'right' }}>Total</th>
                                     <th style={{ textAlign: 'right' }}>Used</th>
                                     <th style={{ textAlign: 'right' }}>Remaining</th>
-                                    <th style={{ width: '170px' }}>Utilisation</th>
+                                    <th style={{ width: '210px' }}>Utilisation</th>
                                     <th>Claims</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {loading && pos.length === 0 ? (
-                                    <tr><td colSpan="7" className="text-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>Loading…</td></tr>
+                                    <SkeletonRows rows={4} columns={7} />
                                 ) : pos.length === 0 ? (
-                                    <tr><td colSpan="7" className="text-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
-                                        No purchase orders are assigned to you.
-                                    </td></tr>
+                                    <tr><td colSpan="7" style={{ padding: 0 }}><EmptyState icon="inbox" title="No purchase orders are assigned to you." compact /></td></tr>
                                 ) : pos.map((po) => {
                                     const pct = Number(po.utilizationPercent) || 0;
                                     return (
@@ -315,12 +315,11 @@ const BuyerPortalPage = () => {
                                                 {money(po.remainingAmount)}
                                             </td>
                                             <td>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                    <div style={{ flex: 1, height: '8px', borderRadius: '999px', background: 'var(--surface-2)', overflow: 'hidden' }}>
-                                                        <div style={{ width: `${Math.min(pct, 100)}%`, height: '100%', background: barTone(pct) }} />
-                                                    </div>
-                                                    <span style={{ fontSize: '0.78rem', fontVariantNumeric: 'tabular-nums' }}>{pct}%</span>
-                                                </div>
+                                                <UtilizationMeter
+                                                    value={pct}
+                                                    label={`PO ${po.po_number} utilisation`}
+                                                    detail={`${money(po.usedAmount)} of ${money(po.totalAmount)} used · ${money(po.remainingAmount)} left`}
+                                                />
                                             </td>
                                             <td>
                                                 {po.claimCount > 0 ? (
@@ -382,7 +381,7 @@ const BuyerPortalPage = () => {
                     )}
 
                     <div className="table-container table-scroll" style={{ maxHeight: '26rem' }}>
-                        <table className="table">
+                        <table className="table jcc-rows">
                             <thead>
                                 <tr>
                                     <th style={{ whiteSpace: 'nowrap' }}>JCC</th>
@@ -394,7 +393,7 @@ const BuyerPortalPage = () => {
                             </thead>
                             <tbody>
                                 {loading && claims.length === 0 ? (
-                                    <tr><td colSpan="9" className="text-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>Loading…</td></tr>
+                                    <SkeletonRows rows={5} columns={9} />
                                 ) : visibleClaims.length === 0 ? (
                                     <tr><td colSpan="9" className="text-center" style={{ padding: '2rem', color: 'var(--text-muted)' }}>
                                         {claims.length === 0
@@ -506,19 +505,21 @@ const BuyerPortalPage = () => {
                                                             >
                                                                 <Eye className="h-4 w-4" />
                                                             </button>
-                                                            <button className="btn-ack btn-ack-file" disabled={busy}
-                                                                    onClick={() => download(c, 'jcc')}
+                                                            <DownloadButton className="btn-ack btn-ack-file" disabled={busy}
+                                                                    onDownload={() => download(c, 'jcc')}
+                                                                    tag={c.jcc_number}
                                                                     title="Download the JCC PDF">
                                                                 JCC
-                                                            </button>
+                                                            </DownloadButton>
                                                             {/* Only offered when one was uploaded — a button that can
                                                                 only ever say "no invoice attached" is worse than none. */}
                                                             {c.has_invoice ? (
-                                                                <button className="btn-ack btn-ack-file" disabled={busy}
-                                                                        onClick={() => download(c, 'invoice')}
+                                                                <DownloadButton className="btn-ack btn-ack-file" disabled={busy}
+                                                                        onDownload={() => download(c, 'invoice')}
+                                                                        tag={c.invoice_number}
                                                                         title="Download the supplier invoice attached to this claim">
                                                                     Invoice
-                                                                </button>
+                                                                </DownloadButton>
                                                             ) : (
                                                                 <span className="text-muted" style={{ fontSize: '0.72rem', alignSelf: 'center' }}>
                                                                     no invoice
@@ -690,13 +691,13 @@ const BuyerPortalPage = () => {
                         </div>
 
                         <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.9rem', flexWrap: 'wrap' }}>
-                            <button className="btn-ack btn-ack-file" onClick={() => download(viewClaim, 'jcc')}>
+                            <DownloadButton className="btn-ack btn-ack-file" onDownload={() => download(viewClaim, 'jcc')} tag={viewClaim.jcc_number}>
                                 Download JCC PDF
-                            </button>
+                            </DownloadButton>
                             {Boolean(viewClaim.has_invoice) && (
-                                <button className="btn-ack btn-ack-file" onClick={() => download(viewClaim, 'invoice')}>
+                                <DownloadButton className="btn-ack btn-ack-file" onDownload={() => download(viewClaim, 'invoice')} tag={viewClaim.invoice_number}>
                                     Download invoice
-                                </button>
+                                </DownloadButton>
                             )}
                         </div>
                     </div>

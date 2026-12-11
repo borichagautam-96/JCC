@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
 import { formatDateTime } from '../utils/datetime';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton, SkeletonRows } from '../components/PageSkeleton';
+import EmptyState from '../components/EmptyState';
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'New' },
@@ -41,6 +44,19 @@ const AdminFeedbackPage = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [search, setSearch] = useState('');
+
+  // The screenshot is private: fetched with the admin's sign-in, then shown from a temporary local URL.
+  const openScreenshot = async (id) => {
+    try {
+      const res = await fetch(`/api/feedback/${id}/attachment`, { headers: { Authorization: `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() } });
+      if (!res.ok) throw new Error('The screenshot could not be opened');
+      const url = URL.createObjectURL(await res.blob());
+      window.open(url, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      await dialog.alert(error.message, { title: 'Screenshot', variant: 'error' });
+    }
+  };
 
   const authHeaders = useMemo(() => ({
     'Content-Type': 'application/json',
@@ -155,14 +171,12 @@ const AdminFeedbackPage = () => {
   let tableBodyContent = null;
   if (loading) {
     tableBodyContent = (
-      <tr>
-        <td colSpan="10" className="text-center">Loading feedback...</td>
-      </tr>
+      <SkeletonRows rows={6} columns={10} />
     );
   } else if (rows.length === 0) {
     tableBodyContent = (
       <tr>
-        <td colSpan="10" className="text-center" style={{ color: 'var(--text-muted)' }}>No feedback found.</td>
+        <td colSpan="10" style={{ padding: 0 }}><EmptyState icon="inbox" title="No feedback found." compact /></td>
       </tr>
     );
   } else {
@@ -186,11 +200,18 @@ const AdminFeedbackPage = () => {
         </td>
         <td style={{ textTransform: 'capitalize' }}>{String(row.feedback_type || 'other').replaceAll('_', ' ')}</td>
         <td>
+          {row.title ? <div style={{ fontWeight: 600, marginBottom: '0.2rem', whiteSpace: 'normal', wordBreak: 'break-word' }}>{row.title}</div> : null}
           <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'normal', wordBreak: 'break-word' }}>{row.description}</div>
+          {[['Steps', row.steps_to_reproduce], ['Expected / wanted', row.expected_result], ['Actual', row.actual_result]].filter(([, v]) => v).map(([label, v]) => (
+            <div key={label} style={{ fontSize: '0.78rem', marginTop: '0.25rem', whiteSpace: 'normal', wordBreak: 'break-word' }}><b>{label}:</b> {v}</div>
+          ))}
+          {row.attachment_path ? (
+            <button type="button" className="btn btn-sm btn-outline" style={{ marginTop: '0.4rem' }} onClick={() => openScreenshot(row.id)}>View screenshot</button>
+          ) : null}
         </td>
         <td>{row.module_path || '-'}</td>
         <td>
-          <select
+          <Select
             className="input-field feedback-control-select"
             value={getEffectiveValue(row, 'status')}
             onChange={(event) => updateDraft(row.id, 'status', event.target.value)}
@@ -198,10 +219,10 @@ const AdminFeedbackPage = () => {
             {STATUS_OPTIONS.map((status) => (
               <option key={status.value} value={status.value}>{status.label}</option>
             ))}
-          </select>
+          </Select>
         </td>
         <td>
-          <select
+          <Select
             className="input-field feedback-control-select"
             value={getEffectiveValue(row, 'priority')}
             onChange={(event) => updateDraft(row.id, 'priority', event.target.value)}
@@ -209,10 +230,10 @@ const AdminFeedbackPage = () => {
             {PRIORITY_OPTIONS.map((priority) => (
               <option key={priority.value} value={priority.value}>{priority.label}</option>
             ))}
-          </select>
+          </Select>
         </td>
         <td>
-          <select
+          <Select
             className="input-field feedback-control-select feedback-control-assignee"
             value={getEffectiveValue(row, 'assigned_to') || ''}
             onChange={(event) => updateDraft(row.id, 'assigned_to', event.target.value ? Number.parseInt(event.target.value, 10) : null)}
@@ -221,7 +242,7 @@ const AdminFeedbackPage = () => {
             {assignees.map((assignee) => (
               <option key={assignee.id} value={assignee.id}>{assignee.name} ({assignee.role})</option>
             ))}
-          </select>
+          </Select>
         </td>
         <td>
           <textarea
@@ -260,7 +281,7 @@ const AdminFeedbackPage = () => {
         <div style={{ display: 'grid', gridTemplateColumns: '200px 220px 1fr auto', gap: '0.75rem', alignItems: 'end' }}>
           <div className="input-group" style={{ margin: 0 }}>
             <label className="input-label" htmlFor="feedback-status-filter">Status</label>
-            <select
+            <Select
               id="feedback-status-filter"
               className="input-field"
               value={statusFilter}
@@ -270,12 +291,12 @@ const AdminFeedbackPage = () => {
               {STATUS_OPTIONS.map((status) => (
                 <option key={status.value} value={status.value}>{status.label}</option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="input-group" style={{ margin: 0 }}>
             <label className="input-label" htmlFor="feedback-type-filter">Type</label>
-            <select
+            <Select
               id="feedback-type-filter"
               className="input-field"
               value={typeFilter}
@@ -284,7 +305,7 @@ const AdminFeedbackPage = () => {
               {TYPE_OPTIONS.map((type) => (
                 <option key={type.value || 'all'} value={type.value}>{type.label}</option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="input-group" style={{ margin: 0 }}>

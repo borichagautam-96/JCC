@@ -79,18 +79,22 @@ COPY server ./server
 # Create the persistent data directory + a seed directory.
 RUN mkdir -p /app/data /app/seed
 
-# Bundle a SEED database (users / vendors / POs only — no operational data, devices
-# unbound). The startup CMD copies this into /app/data ONLY on the FIRST run (when
-# the mounted volume has no database yet). On every later start/redeploy the existing
-# live database is left untouched. This is how your users travel WITH the image/tar
-# without ever clobbering real production data.
-COPY database.clean.db /app/seed/database.db
+# Bundle a SEED database holding users and vendors ONLY. The startup CMD copies it
+# into /app/data on the FIRST run (when the mounted volume has no database yet). On
+# every later start/redeploy the existing live database is left untouched.
+#
+# It is stripped here, on every build, so purchase orders or claims left in
+# database.clean.db can't travel in the tar. The source file is only mounted for
+# this step, so the unstripped copy is not stored in any image layer.
+RUN --mount=type=bind,source=database.clean.db,target=/tmp/seed-source.db \
+    cp /tmp/seed-source.db /app/seed/database.db \
+    && DB_PATH=/app/seed/database.db node server/clear_operational_data.js
 
 # Fallback symlink only used if DB_PATH is unset (compose sets DB_PATH=/app/data/database.db).
 RUN ln -s /app/data/database.db /app/database.db || true
 
-# Copy uploads directory
-COPY uploads ./uploads
+# Empty upload folders. Files uploaded on this machine are never packed into the image.
+RUN mkdir -p uploads/vouchers uploads/print-jobs uploads/letters uploads/customer-files uploads/temp
 
 # Copy environment file
 COPY .env /app/.env
@@ -136,5 +140,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
 # APP_BASE_URL is removed from .env rather than rewritten, because --env-file wins
 # over Docker ENV: leaving any value in the file would silently beat the one the
 # operator set with -e / docker-compose, which is exactly the bug this fixes.
-CMD ["sh", "-c", "if [ ! -s /app/data/database.db ]; then echo 'First run: seeding database (users/vendors/POs)...'; cp /app/seed/database.db /app/data/database.db; fi; sed -i 's/^PORT=.*/PORT=8033/' /app/.env && sed -i '/^APP_BASE_URL=/d' /app/.env && if [ -z \"$APP_BASE_URL\" ]; then echo 'WARNING: APP_BASE_URL is not set. Emailed approval links will not work. Set it in docker-compose.yml to the address users reach this server on.'; fi && node --env-file=/app/.env /app/server/index.js"]
+CMD ["sh", "-c", "if [ ! -s /app/data/database.db ]; then echo 'First run: seeding database (users/vendors)...'; cp /app/seed/database.db /app/data/database.db; fi; sed -i 's/^PORT=.*/PORT=8033/' /app/.env && sed -i '/^APP_BASE_URL=/d' /app/.env && if [ -z \"$APP_BASE_URL\" ]; then echo 'WARNING: APP_BASE_URL is not set. Emailed approval links will not work. Set it in docker-compose.yml to the address users reach this server on.'; fi && node --env-file=/app/.env /app/server/index.js"]
 

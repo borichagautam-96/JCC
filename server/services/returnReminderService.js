@@ -1,5 +1,5 @@
 import db from '../database.js';
-import { sendEmail } from '../utils/emailService.js';
+import { sendEmail, emailTemplates } from '../utils/emailService.js';
 import { getIntSetting, getRoleListSetting } from '../utils/appSettings.js';
 
 const createReminderPayload = (assignment) => ({
@@ -85,26 +85,19 @@ export const runReturnReminderJob = async () => {
         `).run(recipient.id, reminder.title, reminder.message, reminder.type);
       });
 
-      const emailSubjectPrefix = assignment.is_overdue ? '[Overdue]' : '[Reminder]';
-      const emailBody = `
-        <p>Hello Team,</p>
-        <p>${reminder.message}</p>
-        <p><strong>Vendor:</strong> ${assignment.vendor_name || '-'}</p>
-        <p><strong>Assigned To:</strong> ${assignment.assigned_to_name || '-'}</p>
-        <p><strong>Taken Date:</strong> ${assignment.start_date || '-'}</p>
-        <p><strong>Expected Return:</strong> ${assignment.expected_return_date || '-'}</p>
-      `;
+      const reminderPayload = {
+        assetUid: assignment.asset_uid,
+        isOverdue: Boolean(assignment.is_overdue),
+        message: reminder.message,
+        vendorName: assignment.vendor_name,
+        assignedToName: assignment.assigned_to_name,
+        startDate: assignment.start_date,
+        expectedReturnDate: assignment.expected_return_date,
+      };
 
       for (const target of emailRecipients) {
         try {
-          await sendEmail(
-            target.email,
-            () => ({
-              subject: `${emailSubjectPrefix} Asset ${assignment.asset_uid} return ${assignment.is_overdue ? 'overdue' : 'due soon'}`,
-              html: emailBody,
-            }),
-            []
-          );
+          await sendEmail(target.email, emailTemplates.assetReturnReminder, [reminderPayload]);
         } catch (emailError) {
           console.error('Return reminder email error:', emailError);
         }

@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import db from '../database.js';
 import { formatStoredDateLong } from './datetime.js';
+import { renderEmail, html, dear, portalUrl, withLogo } from './emailLayout.js';
 
 // ─── SMTP Configuration (On-prem Exchange relay, no auth) ─────────────────────
 const EMAIL_CONFIG = {
@@ -54,55 +55,21 @@ const logEmailEvent = ({ recipient, subject, templateName, entityType, entityId,
 // Format date as "Thursday, October 16, 2025"
 const formatInvoiceDate = (dateStr) => formatStoredDateLong(dateStr, dateStr || '-');
 
-// Shared details table matching the L&T email format
-const detailsTable = (voucher) => `
-    <table style="border-collapse: collapse; font-size: 14px; margin: 12px 0; width: 100%; border: 2px solid #444;">
-        <thead>
-            <tr>
-                <th style="padding: 8px 12px; background-color: #1a1a2e; color: #ffffff; text-align: left; font-weight: bold; border: 1px solid #444; width: 40%;">Field</th>
-                <th style="padding: 8px 12px; background-color: #1a1a2e; color: #ffffff; text-align: left; font-weight: bold; border: 1px solid #444;">Information</th>
-            </tr>
-        </thead>
-        <tbody>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; font-weight: 600; color: #222;">JCC No.</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; color: #222;">${voucher.voucherRequestId || '-'}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; font-weight: 600; color: #222;">Claimed By</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; color: #222;">${voucher.claimedBy || '-'}${voucher.creatorPsNumber ? ` (${voucher.creatorPsNumber})` : ''}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; font-weight: 600; color: #222;">Location</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; color: #222;">${voucher.expenseBookingLocation || '-'}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; font-weight: 600; color: #222;">Supplier</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; color: #222;">${voucher.supplier || '-'}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; font-weight: 600; color: #222;">Basic Amount (INR)</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; color: #222;">${voucher.basicAmount || '-'}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; font-weight: 600; color: #222;">Gross Amount (INR)</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; color: #222;">${voucher.grossAmount || '-'}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; font-weight: 600; color: #222;">Invoice No.</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; color: #222;">${voucher.invoiceNumber || '-'}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; font-weight: 600; color: #222;">Invoice Date</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #ffffff; color: #222;">${formatInvoiceDate(voucher.invoiceDate)}</td>
-            </tr>
-            <tr>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; font-weight: 600; color: #222;">Nature of Expense</td>
-                <td style="padding: 7px 12px; border: 1px solid #555; background-color: #f5f5f5; color: #222;">${voucher.natureOfExpenses || '-'}</td>
-            </tr>
-        </tbody>
-    </table>
-`;
+const JCC = 'JCC Automation';
+const PRINTING = 'Printing Portal';
+
+// The details table shown in every JCC email.
+const jccRows = (voucher) => [
+    ['JCC No.', voucher.voucherRequestId || '-'],
+    ['Claimed By', `${voucher.claimedBy || '-'}${voucher.creatorPsNumber ? ` (${voucher.creatorPsNumber})` : ''}`],
+    ['Location', voucher.expenseBookingLocation || '-'],
+    ['Supplier', voucher.supplier || '-'],
+    ['Basic Amount (INR)', voucher.basicAmount || '-'],
+    ['Gross Amount (INR)', voucher.grossAmount || '-'],
+    ['Invoice No.', voucher.invoiceNumber || '-'],
+    ['Invoice Date', formatInvoiceDate(voucher.invoiceDate)],
+    ['Nature of Expense', voucher.natureOfExpenses || '-'],
+];
 
 const getJccLink = (voucher) => {
     const baseUrl = (process.env.APP_BASE_URL || '').trim().replace(/\/$/, '');
@@ -120,188 +87,176 @@ const getJccDisplayId = (voucher) => {
     return `JCC${String(Number.parseInt(digits, 10)).padStart(3, '0')}`;
 };
 
-const emailWrapper = (body) => `
-    <div style="font-family: Arial, sans-serif; max-width: 650px; margin: 0 auto; color: #333; font-size: 14px; line-height: 1.6;">
-        ${body}
-        <div style="margin-top: 30px; padding-top: 14px; border-top: 1px solid #E0E0E0;">
-            <p style="color: #888; font-size: 12px; margin: 0;">This is an automated email from the InFloAI System. Please do not reply to this email.</p>
-            <p style="color: #888; font-size: 12px; margin: 4px 0 0 0;">&copy; ${new Date().getFullYear()} L&amp;T &mdash; InFloAI JCC Automation System</p>
-        </div>
-    </div>
-`;
-
-// ─── Printing-module helpers ──────────────────────────────────────────────────
-const printRow = (label, value, alt) => `
-    <tr>
-        <td style="padding: 7px 12px; border: 1px solid #555; background-color: ${alt ? '#f5f5f5' : '#ffffff'}; font-weight: 600; color: #222;">${label}</td>
-        <td style="padding: 7px 12px; border: 1px solid #555; background-color: ${alt ? '#f5f5f5' : '#ffffff'}; color: #222;">${value ?? '-'}</td>
-    </tr>`;
-
-const printDetailsTable = (pj) => `
-    <table style="border-collapse: collapse; font-size: 14px; margin: 12px 0; width: 100%; border: 2px solid #444;">
-        <thead>
-            <tr>
-                <th style="padding: 8px 12px; background-color: #1a1a2e; color: #ffffff; text-align: left; font-weight: bold; border: 1px solid #444; width: 40%;">Field</th>
-                <th style="padding: 8px 12px; background-color: #1a1a2e; color: #ffffff; text-align: left; font-weight: bold; border: 1px solid #444;">Information</th>
-            </tr>
-        </thead>
-        <tbody>
-            ${printRow('Job No.', pj.jobNumber, true)}
-            ${printRow('Request ID', pj.requestId, false)}
-            ${printRow('Requestor', pj.requestorName, true)}
-            ${printRow('Project', pj.projectName, false)}
-            ${printRow('Debit Code', pj.debitCode, true)}
-            ${printRow('Documents', pj.documentCount, false)}
-            ${pj.operatorName ? printRow('Operator', pj.operatorName, true) : ''}
-        </tbody>
-    </table>`;
-
-const printPortalLink = () => {
-    const base = (process.env.APP_BASE_URL || '').trim().replace(/\/$/, '');
-    if (!base) return '';
-    return `<p style="margin-top:16px;"><a href="${base}/hub" style="display:inline-block;background:#1E3A5F;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600;">Open Printing Portal</a></p>`;
+// "Open InFloAI" link into the portal (only when APP_BASE_URL is configured).
+const portalLinks = () => {
+    const href = portalUrl('/hub');
+    return href ? [{ label: 'Open InFloAI', href }] : [];
+};
+const jccViewButton = (voucher) => {
+    const href = getJccLink(voucher);
+    return href && href !== '#' ? { label: 'View JCC', href } : null;
 };
 
-// ─── Email Templates ──────────────────────────────────────────────────────────
+// ─── Printing-module helpers ──────────────────────────────────────────────────
+const printRows = (pj) => [
+    ['Job No.', pj.jobNumber],
+    ['Request ID', pj.requestId],
+    ['Requestor', pj.requestorName],
+    ['Project', pj.projectName],
+    ['Debit Code', pj.debitCode],
+    ['Documents', pj.documentCount],
+    pj.operatorName ? ['Operator', pj.operatorName] : null,
+].filter(Boolean).map(([k, v]) => [k, v ?? '-']);
 
-const emailTemplates = {
+const printCta = () => {
+    const href = portalUrl('/hub');
+    return href ? { label: 'Open Printing Portal', href } : null;
+};
+
+const reworkRows = (pj) => [
+    ['Pages', pj.modifiedPages || '-'],
+    ['Additional pages', pj.additionalPages ? `+${pj.additionalPages}` : 'None'],
+    ['Insert position', pj.insertPosition || '—'],
+];
+
+// ─── Email Templates ──────────────────────────────────────────────────────────
+// Each template returns { subject, html }. The subject lines are part of the workflow (people
+// filter on them) — change the look in emailLayout.js, not the wording here.
+
+export const emailTemplates = {
 
     // Sent to Creator on JCC submission
     jccCreatedCreator: (voucher, creator) => ({
         subject: `JCC ${voucher.voucherRequestId} Submitted Successfully`,
-        html: emailWrapper(`
-            <p>Dear <strong>${creator.name}</strong>,</p>
-            <p>
-                <strong>${voucher.voucherRequestId}</strong> has been submitted successfully and is pending for approval.
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-            <p style="color: #555;">You will be notified once the JCC is reviewed by the approvers.</p>
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'info', label: 'Submitted — Pending Approval' },
+            greeting: dear(creator.name),
+            intro: [html`<strong>${voucher.voucherRequestId}</strong> has been submitted successfully and is pending for approval.`, 'Its details are as follows:'],
+            rows: jccRows(voucher),
+            after: 'You will be notified once the JCC is reviewed by the approvers.',
+            links: portalLinks(),
+        }),
     }),
 
     // Sent to Manager (Approver 1) on JCC submission
     jccCreatedApprover1: (voucher, creator) => ({
         subject: `${voucher.voucherRequestId} has been submitted by ${voucher.claimedBy || creator.name} for approval`,
-        html: emailWrapper(`
-            <p>${voucher.voucherRequestId} has been submitted by <strong>${voucher.claimedBy || creator.name}</strong> for your review and approval. Please find the details below for your reference:</p>
-            <p><strong>JCC Submission Details</strong></p>
-            ${detailsTable(voucher)}
-            ${voucher.approveLink ? `<p style="margin-top: 18px;"><a href="${voucher.approveLink}" style="display:inline-block;background:#059669;color:#ffffff;padding:11px 20px;border-radius:6px;text-decoration:none;font-weight:600;">✓ Approve this JCC</a><span style="color:#888;font-size:12px;">&nbsp; (opens a confirmation page)</span></p>` : ''}
-            <p style="margin-top: 20px;">
-                To view invoice and to approve:&nbsp;
-                <a href="#" style="color: #0066CC; text-decoration: none; font-weight: 600;">Open Task</a>
-                &nbsp;|&nbsp;
-                <a href="#" style="color: #CC6600; text-decoration: none; font-weight: 600;">Open BPM</a>
-                <span style="color: #888; font-size: 12px;"> (Link to access the portal directly)</span>
-            </p>
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'warning', label: 'Approval Required' },
+            intro: html`${voucher.voucherRequestId} has been submitted by <strong>${voucher.claimedBy || creator.name}</strong> for your review and approval. Please find the details below for your reference:`,
+            tableTitle: 'JCC Submission Details',
+            rows: jccRows(voucher),
+            cta: voucher.approveLink ? { label: '✓ Approve this JCC', href: voucher.approveLink, kind: 'success', hint: '(opens a confirmation page)' } : null,
+            after: 'To view the invoice and to approve, open the portal:',
+            links: portalLinks(),
+        }),
     }),
 
     // Sent to Final Approver on JCC submission (FYI — Level 1 not yet done)
     jccCreatedFinalApprover: (voucher, creator) => ({
         subject: `${voucher.voucherRequestId} submitted — Your Final Approval will be required`,
-        html: emailWrapper(`
-            <p>${voucher.voucherRequestId} has been submitted by <strong>${voucher.claimedBy || creator.name}</strong> for your review and approval. Please find the details below for your reference:</p>
-            <p>After Level 1 Manager approval, this JCC will require <strong>your Final Approval</strong>.</p>
-            <p><strong>JCC Submission Details</strong></p>
-            ${detailsTable(voucher)}
-            <p style="margin-top: 20px;">
-                To view invoice and to approve:&nbsp;
-                <a href="#" style="color: #0066CC; text-decoration: none; font-weight: 600;">Open Task</a>
-                &nbsp;|&nbsp;
-                <a href="#" style="color: #CC6600; text-decoration: none; font-weight: 600;">Open BPM</a>
-                <span style="color: #888; font-size: 12px;"> (Link to access the portal directly)</span>
-            </p>
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'info', label: 'For Your Information — Final Approval Will Follow' },
+            intro: [
+                html`${voucher.voucherRequestId} has been submitted by <strong>${voucher.claimedBy || creator.name}</strong> for your review and approval. Please find the details below for your reference:`,
+                html`After Level 1 Manager approval, this JCC will require <strong>your Final Approval</strong>.`,
+            ],
+            tableTitle: 'JCC Submission Details',
+            rows: jccRows(voucher),
+            after: 'To view the invoice and to approve, open the portal:',
+            links: portalLinks(),
+        }),
     }),
 
     // Sent to Final Approver after Level 1 is approved — their turn now
     jccPendingFinalApproval: (voucher, creator) => ({
         subject: `${voucher.voucherRequestId} — Action Required: Final Approval Pending`,
-        html: emailWrapper(`
-            <p>
-                <strong>JCC No.: ${voucher.voucherRequestId}</strong> has been submitted by
-                <strong>${voucher.claimedBy || creator.name}</strong> for approval.<br/>
-                It has been <strong>approved at Level 1</strong> and is now pending <strong>your Final Approval</strong>.<br/>
-                Kindly review the same.
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-            ${voucher.approveLink ? `<p style="margin-top: 18px;"><a href="${voucher.approveLink}" style="display:inline-block;background:#059669;color:#ffffff;padding:11px 20px;border-radius:6px;text-decoration:none;font-weight:600;">✓ Approve this JCC</a><span style="color:#888;font-size:12px;">&nbsp; (opens a confirmation page)</span></p>` : ''}
-            <p>
-                <a href="#" style="color: #0066CC; text-decoration: none; font-weight: 600;">Open Task</a>
-                &nbsp;|&nbsp;
-                <a href="#" style="color: #0066CC; text-decoration: none; font-weight: 600;">Open BPM</a>
-                <span style="color: #888; font-size: 12px;"> (Link to access the portal directly)</span>
-            </p>
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'warning', label: 'Final Approval Required' },
+            intro: [
+                html`<strong>JCC No.: ${voucher.voucherRequestId}</strong> has been submitted by <strong>${voucher.claimedBy || creator.name}</strong> for approval. It has been <strong>approved at Level 1</strong> and is now pending <strong>your Final Approval</strong>. Kindly review the same.`,
+                'Its details are as follows:',
+            ],
+            rows: jccRows(voucher),
+            cta: voucher.approveLink ? { label: '✓ Approve this JCC', href: voucher.approveLink, kind: 'success', hint: '(opens a confirmation page)' } : null,
+            links: portalLinks(),
+        }),
     }),
 
     // Sent to Creator on approval (level 1 or final)
-    jccApprovedCreator: (voucher, approver, level) => ({
-        subject: `${voucher.voucherRequestId} has been ${level === 'Final Approver' ? 'successfully approved' : 'approved at Level 1'}`,
-        html: emailWrapper(`
-            <p>
-                <strong>${voucher.voucherRequestId}</strong> has been
-                <strong>${level === 'Final Approver' ? 'successfully approved' : 'approved at Level 1 by the Manager'}</strong>.
-                ${level !== 'Final Approver' ? 'It is now pending <strong>Final Approval</strong>.' : `Please follow the link to view: <a href="#" style="color: #0066CC;">${voucher.voucherRequestId}</a>`}
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-            ${level === 'Final Approver' ? `
-            <p style="margin-top: 16px;">
-                Please submit the print received along with Original Invoice to SCM for further process.
-            </p>` : ''}
-        `)
-    }),
+    jccApprovedCreator: (voucher, approver, level) => {
+        const isFinal = level === 'Final Approver';
+        const view = isFinal ? jccViewButton(voucher) : null;
+        return {
+            subject: `${voucher.voucherRequestId} has been ${isFinal ? 'successfully approved' : 'approved at Level 1'}`,
+            html: renderEmail({
+                module: JCC,
+                status: isFinal ? { kind: 'success', label: 'Request Approved' } : { kind: 'success', label: 'Approved at Level 1' },
+                intro: [
+                    isFinal
+                        ? html`<strong>${voucher.voucherRequestId}</strong> has been <strong>successfully approved</strong>.`
+                        : html`<strong>${voucher.voucherRequestId}</strong> has been <strong>approved at Level 1 by the Manager</strong>. It is now pending <strong>Final Approval</strong>.`,
+                    'Its details are as follows:',
+                ],
+                rows: jccRows(voucher),
+                callout: isFinal ? { kind: 'warning', body: 'Please submit the print received along with Original Invoice to SCM for further process.' } : null,
+                cta: view,
+            }),
+        };
+    },
 
     // Sent to Initiator and Manager after final approval
-    jccFinalApprovedNotice: (voucher, finalApprover) => ({
-        subject: `${voucher.voucherRequestId} has been successfully approved by ${finalApprover?.name || voucher.approver2Name || 'Final Approver'}`,
-        html: emailWrapper(`
-            <p>
-                <strong>${voucher.voucherRequestId}</strong> has been successfully approved by
-                <strong>${finalApprover?.name || voucher.approver2Name || 'Final Approver'}</strong>.<br/>
-                Please follow the link to view: <a href="${getJccLink(voucher)}" style="color: #0066CC;">${getJccDisplayId(voucher)}</a>
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-        `)
-    }),
+    jccFinalApprovedNotice: (voucher, finalApprover) => {
+        const who = finalApprover?.name || voucher.approver2Name || 'Final Approver';
+        return {
+            subject: `${voucher.voucherRequestId} has been successfully approved by ${who}`,
+            html: renderEmail({
+                module: JCC,
+                status: { kind: 'success', label: 'Request Approved' },
+                intro: [
+                    html`<strong>${voucher.voucherRequestId}</strong> has been successfully approved by <strong>${who}</strong>.`,
+                    'Its details are as follows:',
+                ],
+                rows: jccRows(voucher),
+                cta: jccViewButton(voucher) ? { label: `View ${getJccDisplayId(voucher)}`, href: getJccLink(voucher) } : null,
+            }),
+        };
+    },
 
     // Sent to Approver as confirmation of their action
     jccApprovedApprover: (voucher, approver, level) => ({
         subject: `Confirmation: You have approved ${voucher.voucherRequestId}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${approver.name}</strong>,</p>
-            <p>
-                This is a confirmation that <strong>${voucher.voucherRequestId}</strong> has been
-                <strong>approved by you</strong> as <strong>${level}</strong>.
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'success', label: 'Approval Confirmed' },
+            greeting: dear(approver.name),
+            intro: [
+                html`This is a confirmation that <strong>${voucher.voucherRequestId}</strong> has been <strong>approved by you</strong> as <strong>${level}</strong>.`,
+                'Its details are as follows:',
+            ],
+            rows: jccRows(voucher),
+        }),
     }),
 
     // Sent to Creator on rejection (level 1 or final)
     jccRejectedCreator: (voucher, rejector, level, remarks) => ({
         subject: `${voucher.voucherRequestId} has been Rejected`,
-        html: emailWrapper(`
-            <p>
-                <strong>${voucher.voucherRequestId}</strong> submitted by
-                <strong>${voucher.claimedBy || '-'}</strong> has been
-                <strong style="color: #DC2626;">rejected</strong> at <strong>${level}</strong> by <strong>${rejector.name}</strong>.
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-            ${remarks ? `
-            <div style="background: #FEF2F2; border-left: 4px solid #EF4444; padding: 12px 16px; margin-top: 12px; border-radius: 0 4px 4px 0;">
-                <strong style="color: #991B1B;">Rejection Remarks:</strong>
-                <p style="margin: 4px 0 0 0; color: #7F1D1D;">${remarks}</p>
-            </div>` : ''}
-            <p style="margin-top: 16px;">Please review the remarks and resubmit the JCC after making the necessary corrections.</p>
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'danger', label: 'Request Rejected' },
+            intro: [
+                html`<strong>${voucher.voucherRequestId}</strong> submitted by <strong>${voucher.claimedBy || '-'}</strong> has been <strong>rejected</strong> at <strong>${level}</strong> by <strong>${rejector.name}</strong>.`,
+                'Its details are as follows:',
+            ],
+            rows: jccRows(voucher),
+            callout: remarks ? { kind: 'danger', title: 'Rejection Remarks:', body: remarks } : null,
+            after: 'Please review the remarks and resubmit the JCC after making the necessary corrections.',
+            links: portalLinks(),
+        }),
     }),
 
     // Legacy aliases
@@ -311,233 +266,385 @@ const emailTemplates = {
 
     jccApprovalReminder: (voucher, recipient, levelLabel) => ({
         subject: `[Reminder] ${voucher.voucherRequestId} is pending ${levelLabel} approval`,
-        html: emailWrapper(`
-            <p>Dear <strong>${recipient.name || 'Approver'}</strong>,</p>
-            <p>
-                This is a reminder that <strong>${voucher.voucherRequestId}</strong> is still pending
-                <strong>${levelLabel}</strong> approval.
-            </p>
-            <p>Its details are as follows:</p>
-            ${detailsTable(voucher)}
-            <p>
-                Kindly review and take action at the earliest.
-            </p>
-        `)
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'warning', label: 'Reminder — Approval Pending' },
+            greeting: dear(recipient.name, 'Approver'),
+            intro: [
+                html`This is a reminder that <strong>${voucher.voucherRequestId}</strong> is still pending <strong>${levelLabel}</strong> approval.`,
+                'Its details are as follows:',
+            ],
+            rows: jccRows(voucher),
+            after: 'Kindly review and take action at the earliest.',
+            links: portalLinks(),
+        }),
     }),
 
     // ─── Printing Module ──────────────────────────────────────────────────────
     printJobSubmitted: (pj) => ({
         subject: `New Printing Job ${pj.jobNumber} awaiting verification`,
-        html: emailWrapper(`
-            <p>A new printing job has been submitted and is awaiting your verification.</p>
-            ${printDetailsTable(pj)}
-            <p style="color:#555;">Please review it in the Printing Coordinator screen.</p>
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'warning', label: 'Verification Required' },
+            intro: 'A new printing job has been submitted and is awaiting your verification.',
+            rows: printRows(pj),
+            after: 'Please review it in the Printing Coordinator screen.',
+            cta: printCta(),
+        }),
     }),
     printJobAccepted: (pj) => ({
         subject: `Printing Job ${pj.jobNumber} accepted`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p><strong>${pj.jobNumber}</strong> has been <strong>accepted</strong> and added to the print queue.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Job Accepted' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: html`<strong>${pj.jobNumber}</strong> has been <strong>accepted</strong> and added to the print queue.`,
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
     printJobReturned: (pj) => ({
         subject: `Printing Job ${pj.jobNumber} returned for correction`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p><strong>${pj.jobNumber}</strong> has been <strong>returned</strong> for correction.</p>
-            <p style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:6px;padding:10px 14px;color:#9A3412;"><strong>Reason:</strong> ${pj.reason || '-'}</p>
-            ${printDetailsTable(pj)}
-            <p>Please edit and resubmit it — it keeps the same job number.</p>
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'warning', label: 'Returned for Correction' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: html`<strong>${pj.jobNumber}</strong> has been <strong>returned</strong> for correction.`,
+            callout: { kind: 'warning', title: 'Reason:', body: pj.reason || '-' },
+            rows: printRows(pj),
+            after: 'Please edit and resubmit it — it keeps the same job number.',
+            cta: printCta(),
+        }),
     }),
     printJobRejected: (pj) => ({
         subject: `Printing Job ${pj.jobNumber} rejected`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p><strong>${pj.jobNumber}</strong> has been <strong>rejected</strong>.</p>
-            <p style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:6px;padding:10px 14px;color:#7F1D1D;"><strong>Reason:</strong> ${pj.reason || '-'}</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'danger', label: 'Job Rejected' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: html`<strong>${pj.jobNumber}</strong> has been <strong>rejected</strong>.`,
+            callout: { kind: 'danger', title: 'Reason:', body: pj.reason || '-' },
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
     printJobAssignedOperator: (pj) => ({
         subject: `Print Job ${pj.jobNumber} assigned to you`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.operatorName || 'Operator'}</strong>,</p>
-            <p><strong>${pj.jobNumber}</strong> has been assigned to you for printing.</p>
-            ${printDetailsTable(pj)}
-            <p style="color:#555;">Open the Operator screen to start printing.</p>
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'info', label: 'Assigned to You' },
+            greeting: dear(pj.operatorName, 'Operator'),
+            intro: html`<strong>${pj.jobNumber}</strong> has been assigned to you for printing.`,
+            rows: printRows(pj),
+            after: 'Open the Operator screen to start printing.',
+            cta: printCta(),
+        }),
     }),
     printJobReady: (pj) => ({
         subject: `Printing Job ${pj.jobNumber} is ready for collection`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p><strong>${pj.jobNumber}</strong> is <strong>ready for collection</strong>.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Ready for Collection' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: html`<strong>${pj.jobNumber}</strong> is <strong>ready for collection</strong>.`,
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
     printProofReleased: (pj) => ({
         subject: `Proof copy ready for review — ${pj.jobNumber}${pj.versionNo ? ` V${pj.versionNo}` : ''}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p>A proof copy of <strong>${pj.jobNumber}</strong>${pj.versionNo ? ` (version ${pj.versionNo})` : ''}
-               is ready for you to review.</p>
-            <p>Check the printed pages, and if anything needs correcting send the printing
-               coordinator a <strong>complete revised PDF</strong> along with the page numbers you
-               changed and how many pages you added. The coordinator records the rework — you do not
-               need to edit anything in the portal.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'warning', label: 'Proof Copy Ready for Review' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: [
+                html`A proof copy of <strong>${pj.jobNumber}</strong>${pj.versionNo ? ` (version ${pj.versionNo})` : ''} is ready for you to review.`,
+                html`Check the printed pages, and if anything needs correcting send the printing coordinator a <strong>complete revised PDF</strong> along with the page numbers you changed and how many pages you added. The coordinator records the rework — you do not need to edit anything in the portal.`,
+            ],
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
-    // The sample step HOLDS a press. Every other stage of this workflow emails the
-    // requestor, and this is the one where waiting costs machine time — an in-app
-    // notification alone assumes they happen to be logged in and looking at the bell.
     // Printing finished. The requestor has been waiting on this and the coordinator has
     // to arrange finishing and handover, so both are told rather than left to notice a
     // status change on a page they may not have open.
     printPrintingCompleted: (pj) => ({
         subject: `Printing completed — ${pj.jobNumber}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.recipientName || 'there'}</strong>,</p>
-            <p>Printing of <strong>${pj.jobNumber}</strong> is complete${pj.operatorName ? ` (printed by ${pj.operatorName})` : ''}.</p>
-            <p>${pj.sampleApproved
-                ? 'The sample set was approved before the remainder was run.'
-                : 'The job is now being prepared for collection.'}</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Printing Completed' },
+            greeting: dear(pj.recipientName),
+            intro: [
+                html`Printing of <strong>${pj.jobNumber}</strong> is complete${pj.operatorName ? ` (printed by ${pj.operatorName})` : ''}.`,
+                pj.sampleApproved
+                    ? 'The sample set was approved before the remainder was run.'
+                    : 'The job is now being prepared for collection.',
+            ],
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
+    // The sample step HOLDS a press. Every other stage of this workflow emails the
+    // requestor, and this is the one where waiting costs machine time — an in-app
+    // notification alone assumes they happen to be logged in and looking at the bell.
     printSampleReady: (pj) => ({
         subject: `Action needed: approve the sample set — ${pj.jobNumber}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p>The printing team has run <strong>${pj.sampleSize || 1} set(s)</strong> of
-               <strong>${pj.jobNumber}</strong> and is holding the rest of the job until you
-               have checked it.</p>
-            <p style="background:#FEF3C7;border-left:4px solid #D97706;padding:10px 14px;margin:14px 0;">
-               <strong>${pj.remaining != null ? `${pj.remaining} set(s) are still to print.` : 'The remainder is on hold.'}</strong>
-               Collect the sample from the printing department, check the paper, colour and
-               binding, then approve it in the portal so the run can finish.
-            </p>
-            <p>If something is wrong, choose <strong>Report corrections</strong> instead and say
-               what needs changing — nothing further will be printed.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'warning', label: 'Action Needed — Approve the Sample' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: html`The printing team has run <strong>${pj.sampleSize || 1} set(s)</strong> of <strong>${pj.jobNumber}</strong> and is holding the rest of the job until you have checked it.`,
+            callout: {
+                kind: 'warning',
+                title: pj.remaining != null ? `${pj.remaining} set(s) are still to print.` : 'The remainder is on hold.',
+                body: 'Collect the sample from the printing department, check the paper, colour and binding, then approve it in the portal so the run can finish.',
+            },
+            rows: printRows(pj),
+            after: html`If something is wrong, choose <strong>Report corrections</strong> instead and say what needs changing — nothing further will be printed.`,
+            cta: printCta(),
+        }),
     }),
     // The operator has been waiting on this — they cannot finish the job without it.
     printSampleApproved: (pj) => ({
         subject: `Sample approved — print the remaining ${pj.remaining != null ? pj.remaining : ''} set(s) of ${pj.jobNumber}`.replace(/\s+/g, ' '),
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.operatorName || 'Operator'}</strong>,</p>
-            <p><strong>${pj.approvedByName || 'The requestor'}</strong> has approved the sample set for
-               <strong>${pj.jobNumber}</strong>.</p>
-            <p style="background:#DCFCE7;border-left:4px solid #16A34A;padding:10px 14px;margin:14px 0;">
-               <strong>${pj.remaining != null ? `Print the remaining ${pj.remaining} set(s).` : 'Print the remainder of the job.'}</strong>
-            </p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Sample Approved' },
+            greeting: dear(pj.operatorName, 'Operator'),
+            intro: html`<strong>${pj.approvedByName || 'The requestor'}</strong> has approved the sample set for <strong>${pj.jobNumber}</strong>.`,
+            callout: { kind: 'success', title: pj.remaining != null ? `Print the remaining ${pj.remaining} set(s).` : 'Print the remainder of the job.' },
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
     // Stopping the press is the point: the operator must not print the remainder.
     printSampleRejected: (pj) => ({
         subject: `Sample rejected — hold ${pj.jobNumber}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.operatorName || 'Operator'}</strong>,</p>
-            <p><strong>${pj.approvedByName || 'The requestor'}</strong> has reported corrections on the
-               sample set for <strong>${pj.jobNumber}</strong>.</p>
-            <p style="background:#FEE2E2;border-left:4px solid #DC2626;padding:10px 14px;margin:14px 0;">
-               <strong>Do not print the remainder.</strong><br>${pj.sampleNotes || ''}
-            </p>
-            <p>The requestor will send a revised document through the rework process.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'danger', label: 'Sample Rejected — Hold the Job' },
+            greeting: dear(pj.operatorName, 'Operator'),
+            intro: html`<strong>${pj.approvedByName || 'The requestor'}</strong> has reported corrections on the sample set for <strong>${pj.jobNumber}</strong>.`,
+            callout: { kind: 'danger', title: 'Do not print the remainder.', body: pj.sampleNotes || '' },
+            rows: printRows(pj),
+            after: 'The requestor will send a revised document through the rework process.',
+            cta: printCta(),
+        }),
     }),
     printReworkAssigned: (pj) => ({
         subject: `Rework ${pj.reworkId} assigned — ${pj.jobNumber} V${pj.versionNo}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.operatorName || 'Operator'}</strong>,</p>
-            <p><strong>${pj.reworkId}</strong> has been assigned to you for
-               <strong>${pj.jobNumber}</strong> (version ${pj.versionNo}).</p>
-            <table style="border-collapse:collapse;font-size:14px;margin:12px 0;width:100%;border:2px solid #444;">
-                <tbody>
-                    ${printRow('Pages to reprint', `<strong>${pj.modifiedPages || '-'}</strong>`, false)}
-                    ${printRow('Additional pages', pj.additionalPages ? `+${pj.additionalPages}` : 'None', true)}
-                    ${printRow('Insert position', pj.insertPosition || '—', false)}
-                </tbody>
-            </table>
-            <p><em>${pj.changeDescription || ''}</em></p>
-            <p>Print from the <strong>V${pj.versionNo}</strong> PDF in the portal — earlier versions
-               are superseded.</p>
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'info', label: 'Rework Assigned to You' },
+            greeting: dear(pj.operatorName, 'Operator'),
+            intro: html`<strong>${pj.reworkId}</strong> has been assigned to you for <strong>${pj.jobNumber}</strong> (version ${pj.versionNo}).`,
+            rows: [['Pages to reprint', pj.modifiedPages || '-'], ...reworkRows(pj).slice(1)],
+            after: [
+                pj.changeDescription ? html`<em>${pj.changeDescription}</em>` : null,
+                html`Print from the <strong>V${pj.versionNo}</strong> PDF in the portal — earlier versions are superseded.`,
+            ],
+            cta: printCta(),
+        }),
     }),
     printReworkRequested: (pj) => ({
-        subject: 'Rework requested \u2014 ' + pj.jobNumber + ' V' + pj.versionNo,
-        html: emailWrapper(`
-            <p><strong>${pj.requestorName || 'The requestor'}</strong> has sent a revised PDF for
-               <strong>${pj.jobNumber}</strong>, logged as <strong>${pj.reworkId}</strong> (version ${pj.versionNo}).</p>
-            <table style="border-collapse:collapse;font-size:14px;margin:12px 0;width:100%;border:2px solid #444;">
-                <tbody>
-                    ${printRow('Pages changed', `<strong>${pj.modifiedPages || '-'}</strong>`, false)}
-                    ${printRow('Additional pages', pj.additionalPages ? `+${pj.additionalPages}` : 'None', true)}
-                    ${printRow('Insert position', pj.insertPosition || '\u2014', false)}
-                </tbody>
-            </table>
-            <p><em>${pj.changeDescription || ''}</em></p>
-            <p>It is waiting for you to <strong>assign a printer operator</strong> in Proof &amp; Rework.</p>
-            ${printPortalLink()}
-        `)
+        subject: 'Rework requested — ' + pj.jobNumber + ' V' + pj.versionNo,
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'warning', label: 'Rework Requested — Assign an Operator' },
+            intro: html`<strong>${pj.requestorName || 'The requestor'}</strong> has sent a revised PDF for <strong>${pj.jobNumber}</strong>, logged as <strong>${pj.reworkId}</strong> (version ${pj.versionNo}).`,
+            rows: [['Pages changed', pj.modifiedPages || '-'], ...reworkRows(pj).slice(1)],
+            after: [
+                pj.changeDescription ? html`<em>${pj.changeDescription}</em>` : null,
+                html`It is waiting for you to <strong>assign a printer operator</strong> in Proof &amp; Rework.`,
+            ],
+            cta: printCta(),
+        }),
     }),
     printReworkCompleted: (pj) => ({
         subject: `Rework ${pj.reworkId} completed — ${pj.jobNumber} V${pj.versionNo}`,
-        html: emailWrapper(`
-            <p><strong>${pj.reworkId}</strong> on <strong>${pj.jobNumber}</strong> has been printed by
-               ${pj.operatorName || 'the operator'}.</p>
-            <p>Release the new proof copy to the requestor for review.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Rework Completed' },
+            intro: [
+                html`<strong>${pj.reworkId}</strong> on <strong>${pj.jobNumber}</strong> has been printed by ${pj.operatorName || 'the operator'}.`,
+                'Release the new proof copy to the requestor for review.',
+            ],
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
     printJobAwaitingReceipt: (pj) => ({
         subject: `Please confirm you received Printing Job ${pj.jobNumber}`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p><strong>${pj.handedOverBy || 'The printing coordinator'}</strong> has handed over
-               <strong>${pj.jobNumber}</strong> for collection.</p>
-            <p>Please open the portal and click <strong>Confirm receipt</strong> once you have the
-               materials in hand. The job stays open until you do — if you have not received it,
-               leave it unconfirmed and contact the coordinator.</p>
-            ${printDetailsTable(pj)}
-            ${printPortalLink()}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'warning', label: 'Please Confirm Receipt' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: [
+                html`<strong>${pj.handedOverBy || 'The printing coordinator'}</strong> has handed over <strong>${pj.jobNumber}</strong> for collection.`,
+                html`Please open the portal and click <strong>Confirm receipt</strong> once you have the materials in hand. The job stays open until you do — if you have not received it, leave it unconfirmed and contact the coordinator.`,
+            ],
+            rows: printRows(pj),
+            cta: printCta(),
+        }),
     }),
     printJobCompleted: (pj) => ({
         subject: `Printing Job ${pj.jobNumber} completed`,
-        html: emailWrapper(`
-            <p>Dear <strong>${pj.requestorName || 'Requestor'}</strong>,</p>
-            <p><strong>${pj.jobNumber}</strong> has been collected and closed. Thank you.</p>
-            ${printDetailsTable(pj)}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Job Completed' },
+            greeting: dear(pj.requestorName, 'Requestor'),
+            intro: html`<strong>${pj.jobNumber}</strong> has been collected and closed. Thank you.`,
+            rows: printRows(pj),
+        }),
     }),
     printJobReceiptConfirmed: (pj) => ({
         subject: `Printing Job ${pj.jobNumber} — receipt confirmed`,
-        html: emailWrapper(`
-            <p><strong>${pj.receivedBy || 'The requestor'}</strong> has confirmed receipt of
-               <strong>${pj.jobNumber}</strong>. The job is now closed.</p>
-            ${printDetailsTable(pj)}
-        `)
+        html: renderEmail({
+            module: PRINTING,
+            status: { kind: 'success', label: 'Receipt Confirmed' },
+            intro: html`<strong>${pj.receivedBy || 'The requestor'}</strong> has confirmed receipt of <strong>${pj.jobNumber}</strong>. The job is now closed.`,
+            rows: printRows(pj),
+        }),
     }),
+
+    // ─── JCC: supplier, buyer and claimant follow-ups (payload objects built in routes/jcc.js) ───
+    jccSupplierDispatch: (payload) => ({
+        subject: `Action Required: ${payload.voucherRef} JCC PDF Acknowledgement`,
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'warning', label: 'Acknowledgement Required' },
+            heading: 'JCC PDF Shared for Supplier Acknowledgement',
+            greeting: dear(payload.supplierName, 'Supplier'),
+            intro: 'Please review the JCC PDF and submit your acknowledgement.',
+            rows: [
+                ['JCC Number', payload.voucherRef],
+                ['Supplier', payload.supplierName || '-'],
+                ['Invoice Number', payload.invoiceNumber || '-'],
+                ['Amount', `INR ${payload.amount || '-'}`],
+            ],
+            cta: [
+                { label: 'Download JCC PDF', href: payload.pdfUrl },
+                { label: 'Acknowledge JCC', href: payload.ackUrl, kind: 'success' },
+            ],
+            after: html`<span style="font-size:12px;color:#6B7280;">This secure link expires on ${payload.expiryLabel} IST.</span>`,
+        }),
+    }),
+    jccSupplierAckReceipt: (payload) => ({
+        subject: `Confirmation: ${payload.voucherRef} marked as ${payload.actionLabel}`,
+        html: renderEmail({
+            module: JCC,
+            status: payload.actionLabel === 'Acknowledged'
+                ? { kind: 'success', label: 'Response Recorded \u2014 Acknowledged' }
+                : { kind: 'danger', label: 'Response Recorded \u2014 Rejected' },
+            greeting: dear(payload.supplierName, 'Supplier'),
+            intro: html`We have recorded your response for <strong>${payload.voucherRef}</strong> as <strong>${payload.actionLabel}</strong>.`,
+            callout: payload.remarks ? { kind: 'info', title: 'Remarks:', body: payload.remarks } : null,
+            after: 'Thank you.',
+        }),
+    }),
+    jccSupplierAckInternal: (payload) => ({
+        subject: `${payload.voucherRef} supplier response: ${payload.actionLabel}`,
+        html: renderEmail({
+            module: JCC,
+            status: payload.actionLabel === 'Acknowledged'
+                ? { kind: 'success', label: 'Supplier Acknowledged' }
+                : { kind: 'danger', label: 'Supplier Rejected' },
+            greeting: dear(payload.recipientName, 'Team'),
+            intro: html`Supplier response has been captured for <strong>${payload.voucherRef}</strong>.`,
+            rows: [
+                ['Action', payload.actionLabel],
+                ['Supplier', payload.supplierName || '-'],
+                ['Supplier Email', payload.supplierEmail || '-'],
+                payload.remarks ? ['Remarks', payload.remarks] : null,
+            ].filter(Boolean),
+        }),
+    }),
+    jccBuyerApproved: (payload) => ({
+        subject: `${payload.jccId} approved for PO ${payload.poNumber}`,
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'success', label: 'JCC Approved' },
+            greeting: dear(payload.buyerName, 'Buyer'),
+            intro: html`<strong>${payload.jccId}</strong> has been approved against PO <strong>${payload.poNumber}</strong>.`,
+            rows: [
+                ['Supplier', payload.supplier],
+                ['Invoice Number', payload.invoiceNumber],
+                ['Amount', `INR ${payload.amount}`],
+            ],
+            after: payload.hasInvoice
+                ? 'The JCC PDF and the supplier invoice it was raised against are attached for your reference.'
+                : 'JCC PDF is attached for your reference.',
+            cta: payload.pdfLink ? { label: `Download ${payload.jccId} PDF`, href: payload.pdfLink } : null,
+        }),
+    }),
+    jccInfoRequested: (payload) => ({
+        subject: `${payload.jccId} \u2014 More information needed before approval`,
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'warning', label: 'More Information Needed' },
+            intro: html`<strong>${payload.requesterName}</strong> has requested more information on <strong>${payload.jccId}</strong> before approving it:`,
+            callout: { kind: 'warning', body: payload.note },
+            after: 'Please open the portal, update the claim if needed, and resend it \u2014 your claim is preserved and goes straight back to the same approver.',
+            links: portalLinks(),
+        }),
+    }),
+    jccManualReminder: (payload) => ({
+        subject: `Reminder: ${payload.jccId} is still pending your approval`,
+        html: renderEmail({
+            module: JCC,
+            status: { kind: 'warning', label: 'Reminder \u2014 Approval Pending' },
+            intro: html`<strong>${payload.requesterName}</strong> is waiting on <strong>${payload.jccId}</strong>, which is still pending your ${payload.level === 2 ? 'final ' : ''}approval.`,
+            rows: [
+                ['Supplier', payload.supplier || '-'],
+                ['Amount', `\u20B9${Number(payload.amount || 0).toLocaleString('en-IN')}`],
+            ],
+            after: 'Please review it in the portal when you get a moment.',
+            links: portalLinks(),
+        }),
+    }),
+
+    // ─── Other modules ────────────────────────────────────────────────────────
+    feedbackSubmitted: (payload) => {
+        const link = portalUrl('/admin-feedback');
+        return {
+            subject: `[Feedback] #${payload.submissionId} ${payload.feedbackTypeLabel} submitted`,
+            html: renderEmail({
+                module: 'Feedback',
+                status: { kind: 'info', label: 'New Feedback Submitted' },
+                greeting: dear(payload.recipientName, 'Team'),
+                intro: 'A new feedback item has been submitted and is ready for triage.',
+                rows: [
+                    ['ID', `#${payload.submissionId}`],
+                    ['Submitted By', payload.submittedByName],
+                    ['Type', payload.feedbackTypeLabel],
+                    ['Title', payload.title],
+                    payload.modulePath ? ['Module', payload.modulePath] : null,
+                ].filter(Boolean),
+                cta: link ? { label: 'Open Feedback Inbox', href: link } : null,
+            }),
+        };
+    },
+    assetReturnReminder: (payload) => {
+        const link = portalUrl('/return-tracker');
+        return {
+            subject: `${payload.isOverdue ? '[Overdue]' : '[Reminder]'} Asset ${payload.assetUid} return ${payload.isOverdue ? 'overdue' : 'due soon'}`,
+            html: renderEmail({
+                module: 'Asset Tracker',
+                status: payload.isOverdue
+                    ? { kind: 'danger', label: 'Asset Return Overdue' }
+                    : { kind: 'warning', label: 'Asset Return Due Soon' },
+                greeting: 'Hello Team,',
+                intro: payload.message,
+                rows: [
+                    ['Vendor', payload.vendorName || '-'],
+                    ['Assigned To', payload.assignedToName || '-'],
+                    ['Taken Date', payload.startDate || '-'],
+                    ['Expected Return', payload.expectedReturnDate || '-'],
+                ],
+                cta: link ? { label: 'Open Return Tracker', href: link } : null,
+            }),
+        };
+    },
 };
 
 // ─── Send Email ───────────────────────────────────────────────────────────────
@@ -581,7 +688,7 @@ export const sendEmail = async (to, templateFn, templateArgs, meta = {}) => {
             to,
             subject: emailContent.subject,
             html: emailContent.html,
-            attachments: Array.isArray(meta.attachments) ? meta.attachments : undefined
+            attachments: withLogo(emailContent.html, meta.attachments)
         };
 
         const info = await transporter.sendMail(mailOptions);
@@ -613,6 +720,25 @@ export const sendEmail = async (to, templateFn, templateArgs, meta = {}) => {
 
         return { success: false, error: error.message };
     }
+};
+
+// Plain send for callers that manage their own retries (the Logistics outbox). Unlike
+// sendEmail it THROWS on failure, so the caller can record the error and try again later.
+export const sendMailRaw = async ({ to, cc, subject, html, text, from }) => {
+    const transporter = createTransporter();
+    if (!transporter) throw new Error('Email transporter not configured');
+    const recipients = [].concat(to || []);
+    const info = await transporter.sendMail({
+        from: `"InFloAI Logistics" <${isValidEmail(from) ? from : SENDER_ADDRESS}>`,
+        to: recipients,
+        cc: cc && cc.length ? cc : undefined,
+        subject,
+        html,
+        text,
+        attachments: withLogo(html),
+    });
+    logEmailEvent({ recipient: recipients.join(', '), subject, templateName: 'logistics', entityType: 'logistics', status: 'sent', messageId: info.messageId });
+    return info;
 };
 
 // ─── Notification Functions ───────────────────────────────────────────────────

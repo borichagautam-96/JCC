@@ -2,19 +2,14 @@ import React, { useState, useRef, useEffect } from 'react';
 import DatePicker from '../components/DatePicker';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import './vendor-upload-taxhacker.css';
+import Select from '../components/Select';
+import PageHero from '../components/PageHero';
+import InvoiceReader from '../components/InvoiceReader';
+import { summariseUpload } from '../utils/invoiceReading';
+import { showField } from '../utils/showField';
+import { Inbox, FileText, Image as ImageIcon, X } from 'lucide-react';
 
 const SHOW_ANALYZE_WITH_AI_BUTTON = false;
-
-// Animated PDF-extraction step sequence (visual only — overlays the real extract call).
-const EXTRACT_STEPS = [
-    '📄 Reading PDF…',
-    '🧠 AI detecting Invoice Number…',
-    '🏢 Reading Vendor Name…',
-    '📅 Extracting Invoice Date…',
-    '💰 Detecting Amount…',
-    '📑 Reading GST Details…',
-    '✅ Extraction Complete',
-];
 
 // Canonical vendor list — mirrors VendorManagementPage TEMP_ALLOWED_VENDOR_NAMES, sorted A-Z
 // This is used as the guaranteed fallback so the dropdown is ALWAYS populated immediately.
@@ -60,26 +55,9 @@ const VendorUploadPage = () => {
     const [uploading, setUploading] = useState(false);
     const [success, setSuccess] = useState('');
     const [error, setError] = useState('');
-    // Visual-only extraction progress sequence, driven off the real aiAnalyzing flag.
-    const [extractStep, setExtractStep] = useState(-1);
-    const wasExtractingRef = useRef(false);
-    useEffect(() => {
-        if (aiAnalyzing) {
-            wasExtractingRef.current = true;
-            setExtractStep(0);
-            const id = setInterval(() => {
-                setExtractStep((s) => (s < EXTRACT_STEPS.length - 2 ? s + 1 : s));
-            }, 280);
-            return () => clearInterval(id);
-        }
-        if (wasExtractingRef.current) {
-            wasExtractingRef.current = false;
-            setExtractStep(EXTRACT_STEPS.length - 1);
-            const t = setTimeout(() => setExtractStep(-1), 1100);
-            return () => clearTimeout(t);
-        }
-        return undefined;
-    }, [aiAnalyzing]);
+    // Per queued file: what the reading card shows, and the values the invoice put in the fields.
+    const [readingMap, setReadingMap] = useState({});
+    const [filledMap, setFilledMap] = useState({});
     const [isDragActive, setIsDragActive] = useState(false);
     const [isFullScreen, setIsFullScreen] = useState(false);
     const [previewZoom, setPreviewZoom] = useState(100);
@@ -110,6 +88,14 @@ const VendorUploadPage = () => {
     };
 
     const activeFileKey = getFileKey(activeFile);
+    const dataMapRef = useRef(fileExtractedDataMap);
+    dataMapRef.current = fileExtractedDataMap;
+    useEffect(() => {
+        const queued = new Set(files.map(getFileKey));
+        const prune = (map) => (Object.keys(map).every((k) => queued.has(k)) ? map : Object.fromEntries(Object.entries(map).filter(([k]) => queued.has(k))));
+        setReadingMap(prune);
+        setFilledMap(prune);
+    }, [files]);
     const extractedData = activeFileKey ? (fileExtractedDataMap[activeFileKey] || createEmptyExtractedData()) : null;
 
     const setExtractedData = (updater) => {
@@ -350,6 +336,12 @@ const VendorUploadPage = () => {
         };
     }, [activeFile]);
 
+    // A field keeps its "From invoice" mark only while it still shows what the invoice put there.
+    const invoiceMark = (field) => {
+        const value = filledMap[activeFileKey]?.[field];
+        return value && String(extractedData?.[field]) === String(value) ? ' is-from-invoice' : '';
+    };
+
     const handleExtractWithPDF = async () => {
         if (!activeFile) {
             setError('Please select a file first');
@@ -363,9 +355,14 @@ const VendorUploadPage = () => {
             return;
         }
 
+        const key = activeFileKey;
+        const setReading = (value) => setReadingMap((map) => ({ ...map, [key]: value }));
         setAiAnalyzing(true);
         setError('');
         setSuccess('');
+        setReading({ phase: 'reading' });
+        setFilledMap((map) => ({ ...map, [key]: {} }));
+        const seen = new Promise((resolve) => setTimeout(resolve, 1100));   // long enough to register
 
         try {
             const payload = new FormData();
@@ -390,32 +387,34 @@ const VendorUploadPage = () => {
             }
 
             const data = await response.json();
+            await seen;
+            const before = dataMapRef.current[key] || createEmptyExtractedData();
 
-            const merged = extractedData
-                ? {
-                    ...extractedData,
-                    ...data,
-                    vendorName: data.vendorName || extractedData.vendorName || '',
-                    invoiceNumber: data.invoiceNumber || extractedData.invoiceNumber || '',
-                    amount: data.amount || extractedData.amount || '',
-                    date: data.date || extractedData.date || '',
-                    poNumber: data.poNumber || extractedData.poNumber || '',
-                    rawText: data.rawText || extractedData.rawText || '',
-                }
-                : {
-                    ...data,
-                    vendorName: data.vendorName || '',
-                    invoiceNumber: data.invoiceNumber || '',
-                    amount: data.amount || '',
-                    date: data.date || '',
-                    poNumber: data.poNumber || '',
-                    rawText: data.rawText || '',
-                };
+            // Merged onto the entry as it is now, so anything typed while reading is not lost.
+            setExtractedData((current) => ({
+                ...current,
+                ...data,
+                vendorName: data.vendorName || current.vendorName || '',
+                invoiceNumber: data.invoiceNumber || current.invoiceNumber || '',
+                amount: data.amount || current.amount || '',
+                // only a date the date box can show; anything else would sit in it unseen
+                date: /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : current.date || '',
+                poNumber: data.poNumber || current.poNumber || '',
+                rawText: data.rawText || current.rawText || '',
+            }));
 
-            setExtractedData(merged);
-            setSuccess(`✓ PDF extraction complete! Invoice: ${merged.invoiceNumber || 'N/A'} | Amount: ${merged.amount || 'N/A'} | Date: ${merged.date || 'N/A'} | PO: ${merged.poNumber || 'N/A'}`);
+            const summary = summariseUpload(data, { before, vendorOptions: uploadVendorOptions });
+            if (!summary.readable) {
+                setReading({ phase: 'failed', message: summary.message });
+            } else {
+                setReading({ phase: 'done', summary });
+                // mark only what the card ticks
+                const ticked = summary.rows.filter((r) => r.status === 'filled').map((r) => [r.field, data[r.field]]);
+                setFilledMap((map) => ({ ...map, [key]: Object.fromEntries(ticked) }));
+            }
         } catch (err) {
-            setError(`PDF extraction failed: ${err.message}`);
+            await seen;
+            setReading({ phase: 'failed', message: err.message });
         } finally {
             setAiAnalyzing(false);
         }
@@ -571,9 +570,12 @@ const VendorUploadPage = () => {
         >
             <div className="fade-in">
                 {hasFileSelected ? (
-                    <header className="th-header">
-                        <h2>You have {unsortedFilesCount} unsorted files</h2>
-                    </header>
+                    <PageHero icon={Inbox} title="Unsorted invoices"
+                        sub={`${unsortedFilesCount} file${unsortedFilesCount === 1 ? '' : 's'} waiting. Extract the details, check them, then assign each to someone.`}
+                        stats={[
+                            { label: 'Files', value: unsortedFilesCount },
+                            { label: 'Extracted', value: files.filter((f) => { const ex = fileExtractedDataMap[getFileKey(f)]; return ex && (ex.invoiceNumber || ex.amount || ex.vendorName); }).length, tone: 'good' },
+                        ]} />
                 ) : (
                     <div
                         className="th-empty-state"
@@ -640,18 +642,22 @@ const VendorUploadPage = () => {
 
                 {hasFileSelected && <div className="th-unsorted-card">
                     <div className="glass-card th-left-panel">
-                        <h3 className="mb-lg">Select Invoice File</h3>
+                        <h3 className="th-panel-title"><span className="th-step-n">1</span> Invoice files</h3>
 
                         <div className="th-file-toolbar">
                             <button type="button" className="th-add-files-btn" onClick={() => fileInputRef.current?.click()}>
                                 + Add files
                             </button>
-                            <span className="th-files-count">{files.length} file(s) selected</span>
+                            <span className="th-files-count">{files.length} file{files.length === 1 ? '' : 's'} in the queue</span>
                         </div>
 
                         <div className="th-file-list">
                             {files.map((queuedFile, idx) => {
                                 const isActive = idx === activeFileIndex;
+                                const isPdf = String(queuedFile.name).toLowerCase().endsWith('.pdf') || String(queuedFile.type).toLowerCase() === 'application/pdf';
+                                const ex = fileExtractedDataMap[getFileKey(queuedFile)];
+                                const extracted = !!(ex && (ex.invoiceNumber || ex.amount || ex.vendorName));
+                                const kb = queuedFile.size ? (queuedFile.size > 1048576 ? `${(queuedFile.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(queuedFile.size / 1024))} KB`) : '';
                                 return (
                                     <div
                                         key={`${queuedFile.name}-${queuedFile.size}-${queuedFile.lastModified}`}
@@ -661,8 +667,14 @@ const VendorUploadPage = () => {
                                             type="button"
                                             className="th-file-item"
                                             onClick={() => selectFile(idx)}
+                                            title={queuedFile.name}
                                         >
-                                            {queuedFile.name}
+                                            <span className="th-file-ico" aria-hidden="true">{isPdf ? <FileText size={18} /> : <ImageIcon size={18} />}</span>
+                                            <span className="th-file-meta">
+                                                <span className="th-file-name">{queuedFile.name}</span>
+                                                <span className="th-file-sub">{isPdf ? 'PDF' : 'Image'}{kb ? ` · ${kb}` : ''}</span>
+                                            </span>
+                                            <span className={`th-file-tag${extracted ? ' is-done' : ''}`}>{extracted ? 'Extracted' : 'New'}</span>
                                         </button>
                                         <button
                                             type="button"
@@ -671,7 +683,7 @@ const VendorUploadPage = () => {
                                             aria-label={`Remove ${queuedFile.name}`}
                                             title="Remove file"
                                         >
-                                            Delete
+                                            <X size={16} />
                                         </button>
                                     </div>
                                 );
@@ -697,44 +709,28 @@ const VendorUploadPage = () => {
                                 className="th-btn th-btn-dark voucher-extract-btn"
                                 style={{ marginTop: 'var(--spacing-md)' }}
                             >
-                                {aiAnalyzing ? '⏳ Extracting PDF...' : '📄 Extract from PDF'}
+                                {aiAnalyzing ? 'Extracting…' : (extractedData && (extractedData.invoiceNumber || extractedData.amount || extractedData.vendorName) ? 'Extract again' : 'Extract details from PDF')}
                             </button>
                         )}
 
-                        {extractStep >= 0 && (
-                            <div className="voucher-extract-steps">
-                                <div className="voucher-extract-bar">
-                                    <div
-                                        className={`voucher-extract-bar-fill${extractStep === EXTRACT_STEPS.length - 1 ? ' is-complete' : ''}`}
-                                        style={{ width: `${((extractStep + 1) / EXTRACT_STEPS.length) * 100}%` }}
-                                    />
-                                </div>
-                                <ul className="voucher-extract-list">
-                                    {EXTRACT_STEPS.map((label, i) => {
-                                        const complete = extractStep === EXTRACT_STEPS.length - 1;
-                                        const done = complete ? true : i < extractStep;
-                                        const active = !complete && i === extractStep;
-                                        const isFinal = i === EXTRACT_STEPS.length - 1;
-                                        return (
-                                            <li key={i} className={`voucher-extract-step${done ? ' is-done' : ''}${active ? ' is-active' : ''}${isFinal && complete ? ' is-final' : ''}`}>
-                                                <span className="voucher-extract-dot">
-                                                    {(done || (isFinal && complete)) ? '✓' : active ? <span className="voucher-extract-spin" /> : ''}
-                                                </span>
-                                                <span className="voucher-extract-label">{label}</span>
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            </div>
-                        )}
+                        <InvoiceReader
+                            reading={activeFileKey ? readingMap[activeFileKey] : null}
+                            onFill={(field) => showField(document.querySelector(`.th-analyze-form .input-group[data-field="${field}"]`))}
+                            onLines={() => showField(document.querySelector('.th-items-box'))}
+                            onRetry={handleExtractWithPDF}
+                            onReplace={() => fileInputRef.current?.click()}
+                            onClose={() => setReadingMap((map) => ({ ...map, [activeFileKey]: null }))}
+                            replaceLabel="Choose another file"
+                            linesNote="listed under Extracted Items."
+                        />
 
                         {extractedData && (
                             <form onSubmit={handleSubmit} className="th-analyze-form" style={{ marginTop: 'var(--spacing-xl)' }}>
-                                <h4 style={{ marginBottom: 'var(--spacing-md)', color: 'var(--primary)' }}>Extracted Data</h4>
+                                <h3 className="th-panel-title"><span className="th-step-n">2</span> Check the details <span className="th-panel-hint">Fix anything the extraction got wrong</span></h3>
 
-                                <div className="input-group">
+                                <div className={`input-group${invoiceMark('vendorName')}`} data-field="vendorName" style={{ '--i': 0 }}>
                                     <label className="input-label" htmlFor="vendorName">Vendor Name</label>
-                                    <select
+                                    <Select
                                         id="vendorName"
                                         className="input-field"
                                         value={extractedData.vendorName}
@@ -744,10 +740,11 @@ const VendorUploadPage = () => {
                                         {uploadVendorOptions.map((vendor) => (
                                             <option key={vendor} value={vendor}>{vendor}</option>
                                         ))}
-                                    </select>
+                                    </Select>
                                 </div>
 
-                                <div className="input-group">
+                                <div className="th-grid2">
+                                <div className={`input-group${invoiceMark('invoiceNumber')}`} data-field="invoiceNumber" style={{ '--i': 1 }}>
                                     <label className="input-label" htmlFor="invoiceNumber">Invoice Number</label>
                                     <input
                                         id="invoiceNumber"
@@ -759,7 +756,7 @@ const VendorUploadPage = () => {
                                     />
                                 </div>
 
-                                <div className="input-group">
+                                <div className={`input-group${invoiceMark('amount')}`} data-field="amount" style={{ '--i': 2 }}>
                                     <label className="input-label" htmlFor="amount">Final Amount (₹)</label>
                                     <input
                                         id="amount"
@@ -772,7 +769,10 @@ const VendorUploadPage = () => {
                                     />
                                 </div>
 
-                                <div className="input-group">
+                                </div>
+
+                                <div className="th-grid2">
+                                <div className={`input-group${invoiceMark('date')}`} data-field="date" style={{ '--i': 3 }}>
                                     <label className="input-label" htmlFor="invoiceDate">Invoice Date</label>
                                     <DatePicker
                                         id="invoiceDate"
@@ -781,7 +781,7 @@ const VendorUploadPage = () => {
                                     />
                                 </div>
 
-                                <div className="input-group">
+                                <div className={`input-group${invoiceMark('poNumber')}`} data-field="poNumber" style={{ '--i': 4 }}>
                                     <label className="input-label" htmlFor="poNumber">PO No.</label>
                                     <input
                                         id="poNumber"
@@ -793,20 +793,15 @@ const VendorUploadPage = () => {
                                     />
                                 </div>
 
+                                </div>
+
+                                <p className="th-assign-head">Who should handle this?</p>
                                 <div className="input-group">
                                     <label className="input-label" htmlFor="assignedTo">
-                                        Assign To *
-                                        {users.length > 0 ? (
-                                            <span style={{ color: '#10B981', marginLeft: '0.5rem' }}>
-                                                ({users.length} users loaded)
-                                            </span>
-                                        ) : (
-                                            <span style={{ color: '#DC2626', marginLeft: '0.5rem' }}>
-                                                (Loading users...)
-                                            </span>
-                                        )}
+                                        Assign to <span style={{ color: 'var(--stat-red, #dc2626)' }}>*</span>
+                                        {users.length === 0 && <span style={{ color: 'var(--stat-amber, #d97706)', marginLeft: '0.5rem', fontWeight: 500 }}>(loading people…)</span>}
                                     </label>
-                                    <select
+                                    <Select
                                         id="assignedTo"
                                         className="input-field"
                                         value={extractedData.assignedTo || ''}
@@ -822,30 +817,26 @@ const VendorUploadPage = () => {
                                                 {u.name} ({u.ps_number || u.role})
                                             </option>
                                         ))}
-                                    </select>
+                                    </Select>
                                 </div>
 
-                                <button
-                                    type="submit"
-                                    className="btn btn-primary"
-                                    style={{ width: '100%', padding: '1rem', fontSize: '1.1rem', fontWeight: 600 }}
-                                    disabled={uploading || !extractedData.assignedTo}
-                                >
-                                    {uploading ? (
-                                        <div className="flex items-center justify-center gap-sm">
-                                            <div className="spinner" style={{ width: '20px', height: '20px', borderWidth: '2px' }}></div>
-                                            <span>Assigning...</span>
-                                        </div>
-                                    ) : (
-                                        'Assign to User'
-                                    )}
-                                </button>
-
-                                {!extractedData.assignedTo && (
-                                    <small style={{ display: 'block', marginTop: '0.5rem', color: '#DC2626', textAlign: 'center' }}>
-                                        Please select a user to assign this invoice
-                                    </small>
-                                )}
+                                <div className="th-submit-bar">
+                                    <button
+                                        type="submit"
+                                        className="btn btn-primary th-submit"
+                                        disabled={uploading || !extractedData.assignedTo}
+                                    >
+                                        {uploading ? (
+                                            <span className="flex items-center justify-center gap-sm">
+                                                <span className="spinner" style={{ width: '18px', height: '18px', borderWidth: '2px' }}></span>
+                                                <span>Assigning…</span>
+                                            </span>
+                                        ) : (
+                                            'Assign to user'
+                                        )}
+                                    </button>
+                                    {!extractedData.assignedTo && <span className="th-submit-hint">Choose who to assign this to</span>}
+                                </div>
                             </form>
                         )}
                     </div>
@@ -901,7 +892,7 @@ const VendorUploadPage = () => {
                                         overflowX: 'auto',
                                         border: '1px solid var(--border-color)',
                                         borderRadius: 'var(--radius-md)',
-                                        background: 'rgba(255,255,255,0.5)'
+                                        background: 'var(--dx-glass-fill)'
                                     }}>
                                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                                             <thead>

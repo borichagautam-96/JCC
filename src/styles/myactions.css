@@ -1,0 +1,39 @@
+/* ============================================================================
+   "Needs you" (DashboardPage) — a slim row of tinted chips, one per kind of pending work.
+   One colour per chip (--c, a --stat-* token), so light and dark both come from the same
+   token pair; nothing here is a fixed hex. Loaded after claims.css.
+   ============================================================================ */
+.needs { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-bottom: var(--spacing-lg, 20px); }
+.needs-label { display: inline-flex; align-items: center; gap: 8px; font-size: 0.88rem; font-weight: 700; color: var(--text-strong); white-space: nowrap; }
+.needs-label svg { color: var(--primary, #2563eb); }
+.needs-total {
+    display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
+    font-size: 0.76rem; font-weight: 800; color: var(--primary, #2563eb); font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--primary, #2563eb) 13%, transparent);
+}
+.needs-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+
+/* The scoped selector beats the app's generic button styling. */
+.needs .needs-chip {
+    display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 7px 12px 7px 11px;
+    border-radius: 999px; font-family: inherit; font-size: 0.84rem; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+    color: var(--text-body, #334155);
+    border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+    background: color-mix(in srgb, var(--c) 10%, var(--surface, #fff));
+    box-shadow: none; text-shadow: none;
+}
+.needs .needs-chip > svg:first-child { color: var(--c); flex: none; }
+.needs-num { font-weight: 800; font-size: 0.95rem; color: var(--c); font-variant-numeric: tabular-nums; }
+.needs-arrow { flex: none; color: var(--c); }
+.needs .needs-chip:hover { border-color: color-mix(in srgb, var(--c) 52%, transparent); background: color-mix(in srgb, var(--c) 16%, var(--surface, #fff)); }
+.needs .needs-chip:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+@media (max-width: 520px) { .needs-chips { width: 100%; } .needs .needs-chip { flex: 1 1 auto; } }
+
+@media (prefers-reduced-motion: no-preference) {
+    .needs-chip { animation: needs-in 380ms var(--dx-ease-soft, ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms + 80ms); transition: background-color 160ms ease-out, border-color 160ms ease-out, transform 200ms var(--dx-ease-out, ease-out); }
+    .needs .needs-chip:hover { transform: translateY(-1px); }
+    .needs .needs-chip:active { transform: scale(0.97); transition-duration: 90ms; }
+    .needs-arrow { transition: transform 200ms var(--dx-ease-out, ease-out); }
+    .needs-chip:hover .needs-arrow { transform: translateX(3px); }
+    @keyframes needs-in { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
+}

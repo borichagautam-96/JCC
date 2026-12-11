@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
+import PageSkeleton from '../components/PageSkeleton';
+import EmptyState from '../components/EmptyState';
 
 const LocationManagementPage = () => {
     const { getToken } = useAuth();
@@ -70,7 +72,7 @@ const LocationManagementPage = () => {
     };
 
     if (loading) {
-        return <div className="flex items-center justify-center" style={{ minHeight: '80vh' }}><div className="spinner"></div></div>;
+        return <PageSkeleton table rows={6} columns={4} />;
     }
 
     return (
@@ -108,7 +110,7 @@ const LocationManagementPage = () => {
                             </thead>
                             <tbody>
                                 {locations.length === 0 ? (
-                                    <tr><td colSpan="4" className="text-center" style={{ color: '#999', padding: '2rem' }}>No locations yet. Add one above.</td></tr>
+                                    <tr><td colSpan="4" style={{ padding: 0 }}><EmptyState icon="inbox" title="No locations yet. Add one above." compact /></td></tr>
                                 ) : locations.map((loc) => (
                                     <tr key={loc.id} style={{ opacity: loc.active ? 1 : 0.55 }}>
                                         <td>

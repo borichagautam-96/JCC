@@ -1,0 +1,80 @@
+/* ============================================================================
+   Modals — one look for every window in the app
+   ----------------------------------------------------------------------------
+   Covers .app-modal (+ -sm/-md/-lg), .voucher-modal and .team-modal-card. Before this, only pages
+   marked .dx-page had the spring entrance; the rest just appeared. Now all of them: the backdrop
+   fades, the window springs up, the title and action row are tidied, and the action row stays
+   in view when a tall modal scrolls. The behaviour (scroll lock, focus, Escape) is in
+   utils/useModalBehaviour.js.
+   Loaded AFTER index.css; motion is under prefers-reduced-motion: no-preference.
+   ============================================================================ */
+
+.app-modal { --mdl-pad: 1.5rem; }
+.app-modal-sm { --mdl-pad: 1.25rem; }
+.app-modal-md { --mdl-pad: 1.5rem; }
+.app-modal-lg { --mdl-pad: 1.8rem; }
+.voucher-modal-lg { --mdl-pad: 1.25rem; }
+.voucher-modal-md { --mdl-pad: 1.6rem; }
+
+/* A calmer, deeper backdrop. */
+.app-modal-backdrop,
+.voucher-modal-backdrop {
+    background: radial-gradient(120% 90% at 50% 40%, rgba(15, 23, 42, 0.5), rgba(8, 13, 28, 0.7));
+    overscroll-behavior: contain;
+}
+
+/* The window: a coloured top edge, as the dialogs and toasts have. */
+.app-modal,
+.voucher-modal {
+    overscroll-behavior: contain;
+    box-shadow:
+        inset 0 3px 0 var(--primary),
+        0 30px 70px -24px rgba(15, 23, 42, 0.5),
+        0 10px 22px -10px rgba(15, 23, 42, 0.22);
+}
+:root[data-theme='dark'] .app-modal,
+:root[data-theme='dark'] .voucher-modal {
+    box-shadow:
+        inset 0 3px 0 var(--primary),
+        0 34px 80px -24px rgba(0, 0, 0, 0.85),
+        0 10px 22px -10px rgba(0, 0, 0, 0.6);
+}
+.app-modal-title { letter-spacing: -0.015em; }
+
+/* The action row stays at the foot of the window while the body scrolls under it, bleeding to
+   the window's edges so nothing shows through. */
+.app-modal-actions {
+    position: sticky;
+    /* Sticky edges are measured inside the window's padding, so pull it out by the padding to sit
+       flush with the bottom edge. */
+    bottom: calc(var(--mdl-pad, 1.5rem) * -1);
+    z-index: 3;
+    box-shadow: 0 -14px 14px -14px rgba(15, 23, 42, 0.16);
+    margin: 1.25rem calc(var(--mdl-pad, 1.5rem) * -1) calc(var(--mdl-pad, 1.5rem) * -1);
+    padding: 0.9rem var(--mdl-pad, 1.5rem);
+    background: var(--surface, #fff);
+    border-top: 1px solid var(--border, #e2e8f0);
+}
+
+@media (max-width: 640px) {
+    .app-modal-backdrop, .voucher-modal-backdrop { padding: 0.5rem; }
+    .app-modal-actions { flex-wrap: wrap; }
+    .app-modal-actions .btn { flex: 1 1 130px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .app-modal-backdrop,
+    .voucher-modal-backdrop,
+    .team-modal-overlay { animation: mdl-fade 240ms ease-out; }
+    @keyframes mdl-fade { from { opacity: 0; } }
+
+    .app-modal,
+    .voucher-modal,
+    .team-modal-card { animation: mdl-in 420ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes mdl-in { from { opacity: 0; transform: translateY(22px) scale(0.95); } }
+
+    /* The body of the window follows the window, a beat later. */
+    .app-modal > .app-modal-title,
+    .voucher-modal > .voucher-modal-header { animation: mdl-rise 360ms 90ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes mdl-rise { from { opacity: 0; transform: translateY(8px); } }
+}

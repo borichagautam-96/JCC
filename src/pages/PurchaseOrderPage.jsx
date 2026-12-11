@@ -5,6 +5,9 @@ import { useDialog } from '../components/DialogProvider';
 import { Plus, Edit2, Trash2, Search, FileText, ChevronDown, ChevronUp } from 'lucide-react';
 import { getVendorNames } from '../utils/vendorList';
 import { dateSortValue, formatDate } from '../utils/datetime';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton } from '../components/PageSkeleton';
+import PoBudgetBreakdown from '../components/PoBudgetBreakdown';
 
 const PurchaseOrderPage = () => {
     const { getToken, user } = useAuth();
@@ -118,7 +121,7 @@ const PurchaseOrderPage = () => {
     };
 
     const handleDelete = async (id) => {
-        const confirmed = await dialog.confirm('Are you sure you want to delete this PO?');
+        const confirmed = await dialog.confirm('Are you sure you want to delete this PO?', { title: 'Delete PO', confirmLabel: 'Delete PO' });
         if (!confirmed) return;
 
         try {
@@ -304,7 +307,7 @@ const PurchaseOrderPage = () => {
                             />
                         </div>
                         <div style={{ minWidth: '220px' }}>
-                            <select
+                            <Select
                                 className="input-field"
                                 value={vendorFilter}
                                 onChange={(e) => setVendorFilter(e.target.value)}
@@ -313,10 +316,10 @@ const PurchaseOrderPage = () => {
                                 {vendorFilterOptions.map((vendor) => (
                                     <option key={vendor} value={vendor}>{vendor}</option>
                                 ))}
-                            </select>
+                            </Select>
                         </div>
                         <div style={{ minWidth: '220px' }}>
-                            <select
+                            <Select
                                 className="input-field"
                                 value={sortOption}
                                 onChange={(e) => setSortOption(e.target.value)}
@@ -328,7 +331,7 @@ const PurchaseOrderPage = () => {
                                 <option value="po_asc">Sort: PO Number (A-Z)</option>
                                 <option value="po_desc">Sort: PO Number (Z-A)</option>
                                 <option value="status">Sort: Status</option>
-                            </select>
+                            </Select>
                         </div>
                     </div>
                 </div>
@@ -550,6 +553,7 @@ const PurchaseOrderPage = () => {
 
                         {drawerTab === 'details' && (
                             <div style={{ display: 'grid', gap: '0.75rem' }}>
+                                {selectedPo.po_number && <PoBudgetBreakdown key={selectedPo.po_number} poNumber={selectedPo.po_number} />}
                                 <div><strong>PO Number:</strong> {selectedPo.po_number || '-'}</div>
                                 <div><strong>Vendor:</strong> {selectedPo.vendor_name || 'No Vendor Specified'}</div>
                                 <div><strong>Status:</strong> {selectedPo.status || '-'}</div>
@@ -577,9 +581,9 @@ const PurchaseOrderPage = () => {
                 </div>
             )}
 
-            {loading && <div className="text-center" style={{ padding: '3rem' }}><div className="spinner" style={{ margin: '0 auto' }}></div></div>}
+            {loading && <div className="glass-card"><TableSkeleton rows={5} columns={5} /></div>}
             {!loading && filteredPOs.length === 0 && (
-                <div className="text-center text-muted" style={{ padding: '3rem', background: 'rgba(255,255,255,0.5)', borderRadius: 'var(--radius-lg)' }}>
+                <div className="text-center text-muted" style={{ padding: '3rem', background: 'var(--dx-glass-fill)', borderRadius: 'var(--radius-lg)' }}>
                     <p style={{ fontSize: '1.2rem', fontWeight: 500 }}>No Purchase Orders found.</p>
                     <p>Click "Add New PO" to get started.</p>
                 </div>
@@ -621,7 +625,7 @@ const PurchaseOrderPage = () => {
 
                             <div className="input-group">
                                 <label className="input-label">Vendor Name</label>
-                                <select
+                                <Select
                                     className="input-field"
                                     value={formData.vendorName}
                                     onChange={e => handleVendorSelection(e.target.value)}
@@ -630,7 +634,7 @@ const PurchaseOrderPage = () => {
                                     {poVendorOptions.map((vendor) => (
                                         <option key={vendor} value={vendor}>{vendor}</option>
                                     ))}
-                                </select>
+                                </Select>
                             </div>
 
                             <div className="input-group">
@@ -689,7 +693,7 @@ const PurchaseOrderPage = () => {
                             {editingPo && (
                                 <div className="input-group">
                                     <label className="input-label">Status</label>
-                                    <select
+                                    <Select
                                         className="input-field"
                                         value={formData.status}
                                         onChange={e => setFormData({ ...formData, status: e.target.value })}
@@ -697,7 +701,7 @@ const PurchaseOrderPage = () => {
                                         <option value="active">Active</option>
                                         <option value="closed">Closed</option>
                                         <option value="hold">Hold</option>
-                                    </select>
+                                    </Select>
                                 </div>
                             )}
 

@@ -1,0 +1,138 @@
+/* ============================================================================
+   Reading an invoice: the scan, the result card and the failure card
+   (components/InvoiceReader.jsx), and the "From invoice" mark on filled fields.
+   Without motion everything is shown finished and still.
+   ============================================================================ */
+.ir {
+    margin-top: 0.85rem; border-radius: 16px; overflow: hidden;
+    background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 18px 36px -24px rgba(15, 23, 42, 0.4);
+}
+.ir-reading, .ir-failed { display: flex; align-items: center; gap: 20px; padding: 18px 20px; }
+.ir-reading { border-color: color-mix(in srgb, var(--stat-blue) 45%, transparent); background: linear-gradient(115deg, color-mix(in srgb, var(--stat-blue) 9%, var(--surface, #fff)), var(--surface, #fff) 55%); }
+.ir-failed { border-color: color-mix(in srgb, var(--stat-red) 55%, transparent); background: linear-gradient(115deg, color-mix(in srgb, var(--stat-red) 9%, var(--surface, #fff)), var(--surface, #fff) 55%); }
+.ir-copy { flex: 1; min-width: 0; }
+.ir-title { margin: 0; font-size: 1rem; font-weight: 750; color: var(--text-strong); }
+.ir-sub { margin: 3px 0 0; font-size: 0.84rem; line-height: 1.5; color: var(--text-muted, #64748b); }
+.ir-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+
+.ir button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; margin: 0; font-family: inherit; cursor: pointer; box-shadow: none; }
+.ir button:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: 2px; }
+.ir-btn { padding: 7px 12px; border-radius: 10px; font-size: 0.82rem; font-weight: 700; line-height: 1.2; color: var(--text-body, #334155); background: var(--surface, #fff); border: 1px solid var(--border, #cbd5e1); }
+.ir-btn:hover { border-color: var(--primary, #2563eb); }
+.ir-btn.is-primary { color: #fff; background: var(--primary, #2563eb); border-color: transparent; }
+[data-theme='dark'] .ir-btn.is-primary { color: #0b1220; }
+.ir-x { flex: none; width: 30px !important; height: 30px; padding: 0; border: 0; border-radius: 9px; color: var(--text-muted, #64748b); background: transparent; }
+.ir-x:hover { background: color-mix(in srgb, var(--text-muted, #64748b) 15%, transparent); }
+
+/* ---------- the page ---------- (paper is white in both themes) */
+.ir-stage { flex: none; position: relative; width: 66px; height: 88px; perspective: 520px; }
+.ir-page {
+    position: absolute; left: 2px; top: 0; display: flex; flex-direction: column; gap: 5px; overflow: hidden;
+    width: 62px; height: 80px; padding: 9px 8px; border-radius: 7px; background: #fff; border: 1px solid #dbe3ee;
+    transform: rotateY(-16deg) rotateX(7deg);
+    box-shadow: 0 14px 22px -12px rgba(15, 23, 42, 0.5);
+}
+.ir-page i { display: block; flex: none; height: 4px; width: 100%; border-radius: 3px; background: #dbe3ee; }
+.ir-page .ir-head { height: 8px; width: 55%; background: #60a5fa; }
+.ir-page .ir-line.is-short { width: 65%; }
+.ir-page .ir-line.is-gap { margin-top: 4px; }
+.ir-page .ir-total { align-self: flex-end; width: 45%; height: 7px; margin-top: auto; background: #34d399; }
+.ir-page .ir-beam {
+    position: absolute; left: 0; top: 0; width: 100%; height: 22px; border-radius: 0;
+    background: linear-gradient(to bottom, transparent, rgba(59, 130, 246, 0.28) 70%, #2563eb 92%, transparent);
+    transform: translateY(26px);
+}
+.ir-shadow { position: absolute; left: 10px; right: 6px; bottom: 0; height: 6px; border-radius: 50%; background: rgba(15, 23, 42, 0.14); filter: blur(3px); }
+.ir-stage.is-failed .ir-page i { background: #e8edf4; }
+.ir-cross { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; color: #fff; background: #dc2626; }
+
+.ir-busy { display: block; height: 5px; margin-top: 11px; max-width: 260px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--stat-blue) 18%, transparent); }
+.ir-busy i { display: block; width: 40%; height: 100%; border-radius: 999px; background: var(--stat-blue); }
+
+/* ---------- the result ---------- */
+.ir-done { --tone: var(--stat-amber); }
+.ir-done.is-good { --tone: var(--stat-emerald); }
+.ir-done { border-color: color-mix(in srgb, var(--tone) 45%, transparent); }
+/* the headline keeps its width in a narrow panel; the buttons wrap instead */
+.ir-top .ir-copy { flex: 1 1 170px; }
+.ir-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; background: linear-gradient(115deg, color-mix(in srgb, var(--tone) 12%, var(--surface, #fff)), var(--surface, #fff) 60%); border-bottom: 1px solid var(--border, #e2e8f0); }
+.ir-ring { flex: none; position: relative; width: 60px; height: 60px; }
+.ir-ring svg { display: block; transform: rotate(-90deg); }
+.ir-ring circle { fill: none; stroke-width: 6; }
+.ir-ring-track { stroke: color-mix(in srgb, var(--text-muted, #64748b) 20%, transparent); }
+.ir-ring-fill { stroke: var(--tone); stroke-linecap: round; }
+.ir-ring-num { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text-strong); }
+
+.ir-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 12px; }
+.ir-row { --c: var(--stat-emerald); display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--border, #e2e8f0); }
+.ir-row.is-check, .ir-row.is-missing { --c: var(--stat-amber); border-color: color-mix(in srgb, var(--stat-amber) 45%, transparent); background: color-mix(in srgb, var(--stat-amber) 8%, transparent); }
+.ir-row.is-kept { --c: var(--text-muted, #64748b); }
+.ir-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--c); background: color-mix(in srgb, var(--c) 17%, transparent); }
+.ir-row-body { flex: 1; min-width: 0; display: grid; }
+.ir-label { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.ir-value { font-size: 0.9rem; font-weight: 700; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ir-row.is-missing .ir-value { color: var(--stat-amber); }
+.ir-note { font-size: 0.76rem; line-height: 1.35; color: var(--text-muted, #64748b); }
+.ir-go { flex: none; padding: 5px 10px; border-radius: 8px; font-size: 0.76rem; font-weight: 750; line-height: 1.2; white-space: nowrap; color: var(--text-strong); background: var(--surface, #fff); border: 1px solid color-mix(in srgb, var(--stat-amber) 60%, transparent); }
+.ir-go:hover { background: color-mix(in srgb, var(--stat-amber) 18%, var(--surface, #fff)); }
+.ir-lines { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 16px 12px; border-top: 1px dashed var(--border, #e2e8f0); font-size: 0.82rem; color: var(--text-muted, #64748b); }
+.ir-lines svg { flex: none; color: var(--stat-blue); }
+.ir-lines span { flex: 1; min-width: 0; }
+.ir-lines b { color: var(--text-strong); }
+
+/* ---------- fields the invoice filled ---------- */
+.input-group.is-from-invoice > .input-label::after {
+    content: 'From invoice'; display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; vertical-align: 1px;
+    font-size: 0.66rem; font-weight: 750; letter-spacing: 0.02em; text-transform: none; white-space: nowrap;
+    color: var(--stat-emerald); background: color-mix(in srgb, var(--stat-emerald) 14%, transparent);
+}
+.input-group.is-from-invoice > .input-field { border-color: color-mix(in srgb, var(--stat-emerald) 60%, transparent); }
+
+@media (max-width: 480px) {
+    .ir-reading, .ir-failed { gap: 14px; padding: 14px; }
+    .ir-rows { grid-template-columns: minmax(0, 1fr); }
+    /* ring, headline, close on one line; "Read again" underneath */
+    .ir-top { padding: 12px; }
+    .ir-top .ir-copy { flex: 1 1 calc(100% - 120px); }
+    .ir-top .ir-x { order: 1; }
+    .ir-top .ir-btn { order: 2; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ir { animation: ir-in 380ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; }
+    @keyframes ir-in { from { opacity: 0; transform: translateY(12px); } }
+    .ir-reading .ir-page { animation: ir-float 2.6s ease-in-out infinite; }
+    @keyframes ir-float {
+        0%, 100% { transform: translateY(0) rotateY(-18deg) rotateX(8deg); }
+        50% { transform: translateY(-6px) rotateY(14deg) rotateX(5deg); }
+    }
+    .ir-page .ir-beam { animation: ir-scan 1.5s ease-in-out infinite alternate; }
+    @keyframes ir-scan { from { transform: translateY(-20px); } to { transform: translateY(66px); } }
+    .ir-reading .ir-shadow { animation: ir-shade 2.6s ease-in-out infinite; }
+    @keyframes ir-shade { 50% { transform: scaleX(0.75); opacity: 0.55; } }
+    .ir-busy i { animation: ir-slide 1.15s ease-in-out infinite; }
+    @keyframes ir-slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+    .ir-ring-fill { transition: stroke-dashoffset 900ms var(--dx-ease-out, ease-out); animation: ir-fill 900ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes ir-fill { from { stroke-dashoffset: 151; } }
+    .ir-row { animation: ir-row 420ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)) backwards; animation-delay: calc(180ms + var(--i) * 110ms); }
+    @keyframes ir-row { from { opacity: 0; transform: translateY(12px); } }
+    .ir-mark { animation: ir-mark 420ms cubic-bezier(0.34, 1.7, 0.52, 1) backwards; animation-delay: calc(320ms + var(--i) * 110ms); }
+    @keyframes ir-mark { from { opacity: 0; transform: scale(0.2); } }
+    .ir-lines { animation: ir-row 420ms ease-out 900ms backwards; }
+
+    .ir-failed .ir-stage { animation: ir-shake 520ms ease-in-out 200ms; }
+    @keyframes ir-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+    .ir-cross { animation: ir-mark 460ms cubic-bezier(0.34, 1.7, 0.52, 1) 120ms backwards; }
+
+    /* each filled field lights up once, one after another */
+    .input-group.is-from-invoice { border-radius: 12px; animation: ir-glow 1.5s ease-out backwards; animation-delay: calc(var(--i, 0) * 160ms); }
+    @keyframes ir-glow {
+        0% { box-shadow: 0 0 0 0 transparent; background: transparent; }
+        25% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--stat-emerald) 35%, transparent); background: color-mix(in srgb, var(--stat-emerald) 13%, transparent); }
+        100% { box-shadow: 0 0 0 14px transparent; background: transparent; }
+    }
+    /* the ping from "Fill in" wins over that glow */
+    .input-group.is-from-invoice.fp-ping { animation: fp-ping 1.4s ease-out; }
+}

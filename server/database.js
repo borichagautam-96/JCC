@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { seedRateCard } from './seeds/rateCard202608.js';
 import { importRateWorkbook } from './utils/rateImport.js';
+import { migrateLogistics } from './logistics/migrate.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1121,6 +1122,100 @@ const initDatabase = () => {
     db.exec('ALTER TABLE users ADD COLUMN location_id INTEGER');
   } catch (_) { /* column already exists */ }
 
+  // ── Logistics module ────────────────────────────────────────────────────────
+  // Module flag, independent of the JCC `role` (same approach as the printing flags).
+  try {
+    db.exec('ALTER TABLE users ADD COLUMN is_logistics_manager INTEGER DEFAULT 0');
+  } catch (_) { /* column already exists */ }
+
+  // Item master: things we hold stock of (pens, books, bags ...).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS logistics_items (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      name          TEXT NOT NULL,
+      sku           TEXT,
+      category      TEXT,
+      unit          TEXT NOT NULL DEFAULT 'pcs',
+      reorder_level INTEGER NOT NULL DEFAULT 0,
+      active        INTEGER NOT NULL DEFAULT 1,
+      created_by    INTEGER,
+      created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_logistics_items_name ON logistics_items(name COLLATE NOCASE)');
+
+  // One dispatch note = one consignment (several items) sent from one location to another.
+  // in_transit -> received | cancelled. Stock is not counted at either end while in transit.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS logistics_dispatches (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_no      TEXT NOT NULL UNIQUE,
+      from_location_id INTEGER NOT NULL,
+      to_location_id   INTEGER NOT NULL,
+      status           TEXT NOT NULL DEFAULT 'in_transit' CHECK(status IN ('in_transit', 'received', 'cancelled')),
+      vehicle_no       TEXT,
+      driver_name      TEXT,
+      transporter      TEXT,
+      remarks          TEXT,
+      dispatched_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      received_at      DATETIME,
+      received_by      INTEGER,
+      receive_remarks  TEXT,
+      cancelled_at     DATETIME,
+      cancelled_by     INTEGER,
+      created_by       INTEGER,
+      created_at       DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS logistics_dispatch_lines (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      dispatch_id  INTEGER NOT NULL,
+      item_id      INTEGER NOT NULL,
+      qty_sent     INTEGER NOT NULL CHECK(qty_sent > 0),
+      qty_received INTEGER
+    )
+  `);
+  db.run('CREATE INDEX IF NOT EXISTS idx_logistics_lines_dispatch ON logistics_dispatch_lines(dispatch_id)');
+
+  // The ledger. Stock is never stored as a number that gets edited — it is the SUM of
+  // qty_delta for an (item, location). Every change is a signed row that is never
+  // updated or deleted, so "where did my pens go?" is always answerable.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS logistics_movements (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id       INTEGER NOT NULL,
+      location_id   INTEGER NOT NULL,
+      qty_delta     INTEGER NOT NULL CHECK(qty_delta != 0),
+      movement_type TEXT NOT NULL CHECK(movement_type IN ('stock_in', 'dispatch_out', 'dispatch_in', 'dispatch_cancel', 'adjustment', 'damage')),
+      dispatch_id   INTEGER,
+      reference     TEXT,
+      note          TEXT,
+      created_by    INTEGER,
+      created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  // Site-level role: a person at a location who confirms deliveries to THAT location and
+  // can send goods back from it. Needs users.location_id to be set to mean anything.
+  try {
+    db.exec('ALTER TABLE users ADD COLUMN is_logistics_receiver INTEGER DEFAULT 0');
+  } catch (_) { /* column already exists */ }
+  // A return is a dispatch in the opposite direction (site -> store) and uses the same
+  // in_transit -> received flow, so it needs no separate ledger. dispatch_type tells them
+  // apart; return_of_dispatch_id optionally links it to the delivery being sent back.
+  try {
+    db.exec("ALTER TABLE logistics_dispatches ADD COLUMN dispatch_type TEXT NOT NULL DEFAULT 'dispatch'");
+  } catch (_) { /* column already exists */ }
+  try {
+    db.exec('ALTER TABLE logistics_dispatches ADD COLUMN return_of_dispatch_id INTEGER');
+  } catch (_) { /* column already exists */ }
+  db.run('CREATE INDEX IF NOT EXISTS idx_logistics_mov_item_loc ON logistics_movements(item_id, location_id)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_logistics_mov_dispatch ON logistics_movements(dispatch_id)');
+
+  // Logistics v2 (GRN, requests, reservations, partial receipts, outbox ...). See logistics/migrate.js.
+  migrateLogistics(rawDb, { dbPath });
+
   db.run(`
     CREATE TABLE IF NOT EXISTS print_jobs (
       id                    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1469,7 +1564,10 @@ const initDatabase = () => {
           try { db.exec('ROLLBACK'); } catch (_) { /* already rolled back */ }
           console.error('✗ users.role migration rolled back:', e.message);
         } finally {
-          rawDb.pragma('foreign_keys = ON');
+          // Startup runs with foreign_keys OFF (matches the previous sql.js
+          // engine, which did not enforce them). Restore OFF, not ON, so the
+          // migration changes durability only — not insert/delete semantics.
+          rawDb.pragma('foreign_keys = OFF');
         }
       }
     }
@@ -1493,6 +1591,15 @@ const initDatabase = () => {
     'last_correction_summary TEXT',
     'last_corrected_at DATETIME',
     'last_corrected_by TEXT',
+    // The same for an answer to an approver's question: what it changed, kept apart from the
+    // resubmission record above, which the buyer reads.
+    'info_response_changes TEXT',
+    'info_responded_at DATETIME',
+    'info_responded_by TEXT',
+    // Why it was rejected, kept when a resubmission clears the approver's remark.
+    'prior_reject_note TEXT',
+    'prior_reject_level INTEGER',
+    'prior_reject_at DATETIME',
   ];
   buyerAckColumns.forEach((col) => {
     try { db.exec(`ALTER TABLE voucher_requests ADD COLUMN ${col}`); } catch (_) { /* exists */ }
@@ -1653,23 +1760,6 @@ const initDatabase = () => {
   // Denormalised here so the month filter is an indexed column comparison.
   try { db.exec('ALTER TABLE cost_annexures ADD COLUMN approved_at DATETIME'); } catch (_) { /* exists */ }
 
-  // Backfilled from the approval trail rather than invented. MAX() picks the latest
-  // 'approved' row, which is the one that stuck if an annexure went round more than once.
-  try {
-    const filled = db.run(`
-      UPDATE cost_annexures
-         SET approved_at = (SELECT MAX(ap.acted_at) FROM annexure_approvals ap
-                             WHERE ap.annexure_id = cost_annexures.id AND ap.role = 'approved')
-       WHERE status = 'approved'
-         AND approved_at IS NULL
-         AND EXISTS (SELECT 1 FROM annexure_approvals ap
-                      WHERE ap.annexure_id = cost_annexures.id AND ap.role = 'approved')
-    `);
-    if (filled?.changes) console.log(`✓ Backfilled approved_at on ${filled.changes} annexure(s)`);
-  } catch (e) {
-    console.error('annexure approved_at backfill failed:', e.message);
-  }
-
   // Reporting reads by approval month, so the index leads with it.
   db.run('CREATE INDEX IF NOT EXISTS idx_annexure_approved ON cost_annexures(approved_at, status)');
 
@@ -1690,6 +1780,25 @@ const initDatabase = () => {
     )
   `);
   db.run('CREATE INDEX IF NOT EXISTS idx_annexure_approvals ON annexure_approvals(annexure_id, acted_at)');
+
+  // Backfilled from the approval trail rather than invented. MAX() picks the latest
+  // 'approved' row, which is the one that stuck if an annexure went round more than once.
+  // Runs AFTER annexure_approvals is created — previously it ran before, so on a
+  // fresh database the backfill always failed with "no such table".
+  try {
+    const filled = db.run(`
+      UPDATE cost_annexures
+         SET approved_at = (SELECT MAX(ap.acted_at) FROM annexure_approvals ap
+                             WHERE ap.annexure_id = cost_annexures.id AND ap.role = 'approved')
+       WHERE status = 'approved'
+         AND approved_at IS NULL
+         AND EXISTS (SELECT 1 FROM annexure_approvals ap
+                      WHERE ap.annexure_id = cost_annexures.id AND ap.role = 'approved')
+    `);
+    if (filled?.changes) console.log(`✓ Backfilled approved_at on ${filled.changes} annexure(s)`);
+  } catch (e) {
+    console.error('annexure approved_at backfill failed:', e.message);
+  }
 
   // Gap-free document numbering, independent of rowid so a cancelled document does
   // not leave a hole in the series.
@@ -2206,54 +2315,67 @@ const initDatabase = () => {
     console.error('Error adding login security columns:', error);
   }
 
-  // Migration: Update role CHECK constraint to include new roles
+  // Migration: widen the users.role CHECK constraint to include newer roles.
+  //
+  // A CHECK cannot be altered in place, so the table is rebuilt following
+  // SQLite's documented procedure — but the rebuild MUST preserve every
+  // existing column and every row verbatim. The previous version of this
+  // migration recreated the table with a hardcoded 11-column schema and copied
+  // only those columns, silently dropping everything added by other
+  // migrations (device binding, login lockout, soft-delete, printing flags,
+  // location) and every row's data in them. Any login touching a dropped
+  // column then failed with "no such column" and surfaced as a 500 on
+  // POST /api/auth/login until a later restart re-added the empty columns.
+  //
+  // It also remapped 'vendor' -> 'initiator' and force-verified every profile;
+  // both are wrong now that 'vendor' is a valid self-registration role, so
+  // this only widens the constraint and copies data unchanged.
   try {
-    // Check if we need to update the constraint (checking for 'initiator' or 'final_approver')
-    const tableSchema = db.exec("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'");
-    const tableSql = tableSchema.length > 0 ? tableSchema[0].values[0][0] : '';
+    const tableSql = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+    ).get()?.sql || '';
 
-    if (tableSql && !tableSql.includes("'initiator'")) {
+    const needsWidening =
+      tableSql.includes('CHECK(role IN') &&
+      (!tableSql.includes("'initiator'") || !tableSql.includes("'buyer'"));
+
+    if (tableSql && needsWidening) {
       console.log('Updating users table to support new role structure...');
 
-      // Create a new table with the updated constraint
-      db.exec(`
-        CREATE TABLE users_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ps_number TEXT UNIQUE,
-          name TEXT NOT NULL,
-          email TEXT UNIQUE NOT NULL,
-          password TEXT NOT NULL,
-          role TEXT NOT NULL CHECK(role IN ('vendor', 'coordinator', 'admin', 'manager', 'initiator', 'user', 'final_approver', 'buyer')),
-          manager_id INTEGER,
-          must_change_password INTEGER DEFAULT 1,
-          profile_completed INTEGER DEFAULT 1,
-          profile_verified_at DATETIME,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY (manager_id) REFERENCES users(id)
-        )
-      `);
+      const rebuilt = tableSql.replace(
+        /CHECK\s*\(\s*role\s+IN\s*\([^)]*\)\s*\)/i,
+        "CHECK(role IN ('vendor', 'coordinator', 'admin', 'manager', 'initiator', 'user', 'final_approver', 'buyer'))"
+      );
 
-      // Copy all data from old table to new table
-      // migrate 'vendor' role to 'initiator'
-      db.exec(`
-         INSERT INTO users_new (id, ps_number, name, email, password, role, manager_id, must_change_password, profile_completed, profile_verified_at, created_at)
-        SELECT id, ps_number, name, email, password, 
-               CASE 
-                 WHEN role = 'vendor' THEN 'initiator'
-                 ELSE role
-               END,
-           manager_id, must_change_password, 1, datetime('now'), created_at
-        FROM users
-      `);
+      // Sanity: the replacement must have changed something and must still be a CREATE.
+      if (rebuilt !== tableSql && /^CREATE TABLE/i.test(rebuilt.trim())) {
+        const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => `"${c.name}"`).join(', ');
+        const indexes = db.prepare(
+          "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='users' AND sql IS NOT NULL"
+        ).all().map((r) => r.sql);
 
-      // Drop old table
-      db.exec('DROP TABLE users');
+        rawDb.pragma('foreign_keys = OFF');
+        try {
+          db.exec('BEGIN');
+          db.exec(rebuilt.replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?["']?users["']?/i, 'CREATE TABLE "users_new"'));
+          db.exec(`INSERT INTO "users_new" (${cols}) SELECT ${cols} FROM "users"`);
+          db.exec('DROP TABLE "users"');
+          db.exec('ALTER TABLE "users_new" RENAME TO "users"');
+          for (const ix of indexes) { try { db.exec(ix); } catch (_) { /* recreated by name clash */ } }
 
-      // Rename new table to users
-      db.exec('ALTER TABLE users_new RENAME TO users');
-
-      saveDatabase();
-      console.log('✓ Users table updated with new roles (initiator, final_approver)');
+          const broken = rawDb.pragma('foreign_key_check');
+          if (broken.length) throw new Error(`${broken.length} broken foreign key reference(s)`);
+          db.exec('COMMIT');
+          console.log('✓ Users table updated with new roles (initiator, final_approver, buyer)');
+        } catch (e) {
+          try { db.exec('ROLLBACK'); } catch (_) { /* already rolled back */ }
+          console.error('✗ users.role migration rolled back:', e.message);
+        } finally {
+          rawDb.pragma('foreign_keys = OFF');
+        }
+      } else {
+        console.error('✗ users.role migration skipped: could not parse existing CHECK constraint');
+      }
     }
   } catch (error) {
     console.error('Error updating role constraint:', error);

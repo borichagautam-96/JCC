@@ -1,0 +1,165 @@
+/* ============================================================================
+   Tables, empty states and loading skeletons
+   ----------------------------------------------------------------------------
+   - rows rise in, one after another (first 14 only, so a long list does not drag)
+   - sortable headers (utils/useSortable.jsx)
+   - the empty state (components/EmptyState.jsx)
+   - the skeleton shapes (components/PageSkeleton.jsx)
+   Motion is under prefers-reduced-motion: no-preference. Loaded AFTER index.css.
+   ============================================================================ */
+
+/* ---------- Sortable headers ---------- */
+.dx-sort-th { padding: 0 !important; }
+.dx-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 1rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.dx-sort-btn:hover { color: var(--primary); }
+.dx-sort-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 6px; }
+.dx-sort-arrow { flex: none; opacity: 0; color: var(--primary); }
+.dx-sort-btn:hover .dx-sort-arrow { opacity: 0.45; }
+.dx-sort-th.is-active .dx-sort-arrow { opacity: 1; }
+.dx-sort-th.is-active { color: var(--primary); }
+.table-compact .dx-sort-btn { padding: 0.55rem 0.75rem; }
+
+/* ---------- Empty state ---------- */
+.dx-empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 2.4rem 1rem; color: var(--text-muted, #64748b); }
+.dx-empty.is-compact { padding: 1.4rem 0.75rem; }
+.dx-empty-icon {
+    width: 64px;
+    height: 64px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 0.75rem;
+    border-radius: 50%;
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 9%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+.dx-empty.is-compact .dx-empty-icon { width: 48px; height: 48px; margin-bottom: 0.5rem; }
+.dx-empty-title { margin: 0; font-size: 0.98rem; font-weight: 600; color: var(--text-body, #334155); }
+.dx-empty-hint { margin: 0.3rem 0 0; font-size: 0.85rem; max-width: 30rem; }
+.dx-empty-action { margin-top: 0.9rem; }
+
+/* ---------- Skeleton shapes ---------- */
+.dx-skel-kpis { display: grid; gap: 1rem; margin-bottom: 1.4rem; }
+.dx-skel-kpi {
+    padding: 1.15rem;
+    border-radius: 16px;
+    background: var(--dx-glass-fill-strong, var(--surface, #fff));
+    border: 1px solid var(--dx-glass-line, var(--border, #e2e8f0));
+    box-shadow: var(--dx-shadow-glass);
+}
+.dx-skel-table { display: grid; gap: 0; }
+.dx-skel-table-head,
+.dx-skel-table-row { display: grid; gap: 1.1rem; align-items: center; padding: 0.9rem 0.4rem; }
+.dx-skel-table-head { padding-bottom: 0.7rem; border-bottom: 1px solid var(--border, #e2e8f0); }
+.dx-skel-table-row + .dx-skel-table-row { border-top: 1px solid color-mix(in srgb, var(--border, #e2e8f0) 60%, transparent); }
+tbody tr[aria-hidden='true'] td { padding-top: 1rem; padding-bottom: 1rem; }
+
+/* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    /* Rows rise in turn (only the first 14: a long list should not take a second to arrive). */
+    .table tbody tr { animation: tbl-row-in 380ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--ri, 0) * 30ms); }
+    .table tbody tr:nth-child(1) { --ri: 0; }
+    .table tbody tr:nth-child(2) { --ri: 1; }
+    .table tbody tr:nth-child(3) { --ri: 2; }
+    .table tbody tr:nth-child(4) { --ri: 3; }
+    .table tbody tr:nth-child(5) { --ri: 4; }
+    .table tbody tr:nth-child(6) { --ri: 5; }
+    .table tbody tr:nth-child(7) { --ri: 6; }
+    .table tbody tr:nth-child(8) { --ri: 7; }
+    .table tbody tr:nth-child(9) { --ri: 8; }
+    .table tbody tr:nth-child(10) { --ri: 9; }
+    .table tbody tr:nth-child(11) { --ri: 10; }
+    .table tbody tr:nth-child(12) { --ri: 11; }
+    .table tbody tr:nth-child(13) { --ri: 12; }
+    .table tbody tr:nth-child(n+14) { --ri: 13; }
+    @keyframes tbl-row-in { from { opacity: 0; transform: translateY(8px); } }
+
+    .dx-sort-arrow { transition: opacity 160ms ease-out, transform 280ms var(--dx-ease-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)); }
+    .dx-sort-btn { transition: color 150ms ease-out; }
+    .dx-sort-arrow.is-desc { transform: rotate(180deg); }
+
+    .dx-empty { animation: dx-empty-in 460ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes dx-empty-in { from { opacity: 0; transform: translateY(10px); } }
+    .dx-empty-icon { animation: dx-empty-pop 520ms 120ms var(--dx-ease-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)) backwards, dx-empty-bob 5s 700ms ease-in-out infinite alternate; }
+    @keyframes dx-empty-pop { from { transform: scale(0.6); opacity: 0; } }
+    @keyframes dx-empty-bob { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+    .dx-empty-icon svg * { stroke-dasharray: 80; animation: dx-empty-draw 700ms 220ms ease-out backwards; }
+    @keyframes dx-empty-draw { from { stroke-dashoffset: 80; } }
+
+    .dx-skel-kpi, .dx-skel-table-row { animation: tbl-row-in 420ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 60ms); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .dx-sort-arrow.is-desc { transform: rotate(180deg); }
+}
+
+/* ============================================================================
+   JCC rows: a hover/focus edge and an action rail that slides in
+   ----------------------------------------------------------------------------
+   `.jcc-rows` is on the JCC tables (Dashboard, Buyer Portal, Assigned Invoices); Claim History's
+   `.vh-table` gets the same. The row picks up a coloured edge on its first cell and a faint tint; in
+   Claim History the icon actions rest dimmed and arrive, one after another, when the row is hovered
+   or has focus. Nothing changes size or position (the slots are fixed), touch screens and keyboard
+   users always see the icons at full strength. Colours are tokens, so dark mode comes for free.
+   ============================================================================ */
+.jcc-rows tbody tr:not([aria-hidden]) > td:first-child,
+.vh-table tbody tr.dx-row > td:first-child { box-shadow: inset 3px 0 0 transparent; }
+.jcc-rows tbody tr:not([aria-hidden]):hover > td,
+.jcc-rows tbody tr:not([aria-hidden]):focus-within > td,
+.vh-table tbody tr.dx-row:hover > td,
+.vh-table tbody tr.dx-row:focus-within > td { background-color: color-mix(in srgb, var(--primary, #2563eb) 5%, transparent); }
+.jcc-rows tbody tr:not([aria-hidden]):hover > td:first-child,
+.jcc-rows tbody tr:not([aria-hidden]):focus-within > td:first-child,
+.vh-table tbody tr.dx-row:hover > td:first-child,
+.vh-table tbody tr.dx-row:focus-within > td:first-child { box-shadow: inset 3px 0 0 var(--primary, #2563eb); }
+
+@media (hover: hover) and (pointer: fine) {
+    .vh-table tbody tr.dx-row .vh-slot,
+    .vh-table tbody tr.dx-row .vh-icon--more { opacity: 0.55; }
+    .vh-table tbody tr.dx-row:hover .vh-slot,
+    .vh-table tbody tr.dx-row:focus-within .vh-slot,
+    .vh-table tbody tr.dx-row:hover .vh-icon--more,
+    .vh-table tbody tr.dx-row:focus-within .vh-icon--more { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .jcc-rows tbody tr > td, .vh-table tbody tr.dx-row > td { transition: background-color 160ms ease-out, box-shadow 220ms ease-out; }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .vh-table tbody tr.dx-row .vh-slot,
+    .vh-table tbody tr.dx-row .vh-icon--more { transform: translateX(8px); transition: opacity 180ms ease-out, transform 280ms var(--dx-ease-out, cubic-bezier(0.22, 1, 0.36, 1)); }
+    .vh-table tbody tr.dx-row:hover .vh-slot,
+    .vh-table tbody tr.dx-row:focus-within .vh-slot,
+    .vh-table tbody tr.dx-row:hover .vh-icon--more,
+    .vh-table tbody tr.dx-row:focus-within .vh-icon--more { transform: none; }
+    .vh-table tbody tr.dx-row .vh-slot:nth-of-type(1) { transition-delay: 0ms; }
+    .vh-table tbody tr.dx-row .vh-slot:nth-of-type(2) { transition-delay: 35ms; }
+    .vh-table tbody tr.dx-row .vh-slot:nth-of-type(3) { transition-delay: 70ms; }
+    .vh-table tbody tr.dx-row .vh-icon--more { transition-delay: 105ms; }
+}
+
+/* ---------- Claim-card skeleton (Track Claims) ---------- */
+.dx-skel-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+.dx-skel-claim {
+    padding: 1.1rem 1.15rem 1.2rem; border-radius: 16px;
+    background: var(--dx-glass-fill-strong, var(--surface, #fff));
+    border: 1px solid var(--dx-glass-line, var(--border, #e2e8f0));
+    box-shadow: var(--dx-shadow-glass);
+}
+.dx-skel-claim-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.dx-skel-rail { display: flex; justify-content: space-between; margin: 1.1rem 12% 0; padding-top: 0.2rem; }
+@media (prefers-reduced-motion: no-preference) {
+    .dx-skel-claim { animation: tbl-row-in 420ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 60ms); }
+}

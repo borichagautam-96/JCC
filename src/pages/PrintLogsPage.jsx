@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import DatePicker from '../components/DatePicker';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
-import { formatDateTime } from '../utils/datetime';
+import { formatDateTime, msSince } from '../utils/datetime';
+import PageHero from '../components/PageHero';
+import EmptyState from '../components/EmptyState';
+import { ScrollText } from 'lucide-react';
+import Select from '../components/Select';
+import PageSkeleton, { TableSkeleton } from '../components/PageSkeleton';
 
 const ACTION_META = {
     CREATE_PRINT_REQUEST: { label: 'Request created', color: 'var(--text-muted)' },
@@ -37,6 +42,27 @@ const meta = (a) => ACTION_META[a] || { label: a, color: 'var(--text-muted)' };
 
 const PAGE_SIZE = 25; // jobs per page
 const formatDate = (v) => formatDateTime(v);
+// "5 min ago" for recent events, the full date once it is older than a month.
+const ago = (v) => {
+    const ms = msSince(v);
+    if (!Number.isFinite(ms) || ms < 0) return formatDateTime(v);
+    const min = Math.floor(ms / 60000);
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min} min ago`;
+    const h = Math.floor(min / 60);
+    if (h < 24) return `${h} h ago`;
+    const d = Math.floor(h / 24);
+    return d < 30 ? `${d} day${d === 1 ? '' : 's'} ago` : formatDateTime(v);
+};
+const Chip = ({ action }) => {
+    const m = meta(action);
+    return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 9px', borderRadius: 999, fontSize: '0.74rem', fontWeight: 700, color: m.color,
+            background: `color-mix(in srgb, ${m.color} 13%, transparent)` }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: m.color }} />{m.label}
+        </span>
+    );
+};
 
 const PrintLogsPage = () => {
     const { getToken } = useAuth();
@@ -78,6 +104,15 @@ const PrintLogsPage = () => {
     useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
     const applyFilters = () => { setPage(1); setApplied({ ...filters }); };
+    // Filters apply as you change them; typing waits a beat so it doesn't fire per keystroke.
+    useEffect(() => {
+        if (JSON.stringify(filters) === JSON.stringify(applied)) return undefined;
+        const typingOnly = filters.action === applied.action && filters.fromDate === applied.fromDate && filters.toDate === applied.toDate;
+        const t = setTimeout(() => { setPage(1); setApplied({ ...filters }); }, typingOnly ? 350 : 0);
+        return () => clearTimeout(t);
+    }, [filters, applied]);
+    const allOpen = groups.length > 0 && groups.every((g) => openGroups[g.job_id]);
+    const toggleAll = () => setOpenGroups(allOpen ? {} : Object.fromEntries(groups.map((g) => [g.job_id, true])));
     const resetFilters = () => {
         const cleared = { search: '', action: '', fromDate: '', toDate: '' };
         setFilters(cleared); setApplied(cleared); setPage(1);
@@ -105,27 +140,24 @@ const PrintLogsPage = () => {
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                        <h1 className="page-title">Printing Activity Log</h1>
-                        <p className="page-subtitle">All activity, grouped by job — every step from request to collection</p>
-                    </div>
+                <PageHero icon={ScrollText} title="Printing Activity Log" sub="All activity, grouped by job — every step from request to collection"
+                    stats={[{ label: 'Jobs', value: totalJobs }]}>
                     <button className="btn btn-outline" onClick={exportCsv} disabled={groups.length === 0}>Export CSV</button>
-                </div>
+                </PageHero>
 
                 {/* Filters */}
                 <div className="glass-card" style={{ marginBottom: '1.25rem' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', alignItems: 'end' }}>
-                        <div className="input-group">
+                    <div className="pt-filters" style={{ marginBottom: 0 }}>
+                        <div className="input-group is-wide">
                             <label className="input-label">Search</label>
                             <input className="input-field" value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder="Job no, user, details…" onKeyDown={(e) => e.key === 'Enter' && applyFilters()} />
                         </div>
                         <div className="input-group">
                             <label className="input-label">Action</label>
-                            <select className="input-field" value={filters.action} onChange={(e) => setFilters({ ...filters, action: e.target.value })}>
+                            <Select className="input-field" value={filters.action} onChange={(e) => setFilters({ ...filters, action: e.target.value })}>
                                 <option value="">All actions</option>
                                 {actions.map((a) => <option key={a} value={a}>{meta(a).label}</option>)}
-                            </select>
+                            </Select>
                         </div>
                         <div className="input-group">
                             <label className="input-label">From</label>
@@ -135,23 +167,27 @@ const PrintLogsPage = () => {
                             <label className="input-label">To</label>
                             <DatePicker value={filters.toDate} onChange={(e) => setFilters({ ...filters, toDate: e.target.value })} />
                         </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                            <button className="btn btn-primary" onClick={applyFilters}>Apply</button>
-                            <button className="btn btn-outline" onClick={resetFilters}>Reset</button>
-                        </div>
+                        {(filters.search || filters.action || filters.fromDate || filters.toDate) && (
+                            <div className="pt-filters-end">
+                                <button className="btn btn-outline" onClick={resetFilters}>Clear</button>
+                            </div>
+                        )}
                     </div>
                 </div>
 
                 <div className="flex justify-between items-center" style={{ marginBottom: '0.75rem' }}>
-                    <span className="text-muted" style={{ fontSize: '0.85rem' }}>{totalJobs} job(s)</span>
+                    <span className="text-muted" style={{ fontSize: '0.85rem' }}>
+                        {totalJobs} job(s){' '}
+                        {groups.length > 0 && <button type="button" className="btn btn-sm btn-outline" style={{ marginLeft: 8 }} onClick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</button>}
+                    </span>
                     <span className="text-muted" style={{ fontSize: '0.85rem' }}>Page {page} of {totalPages}</span>
                 </div>
 
                 {/* Grouped-by-job cards */}
                 {loading ? (
-                    <div className="glass-card text-center" style={{ padding: '2rem', color: '#999' }}>Loading…</div>
+                    <div className="glass-card"><TableSkeleton rows={5} columns={5} /></div>
                 ) : groups.length === 0 ? (
-                    <div className="glass-card text-center" style={{ padding: '2rem', color: '#999' }}>No activity found.</div>
+                    <div className="glass-card"><EmptyState icon="search" title="No activity found" hint="Try different filters or a wider date range." /></div>
                 ) : groups.map((g) => {
                     const open = !!openGroups[g.job_id];
                     const latest = g.events[g.events.length - 1];
@@ -173,7 +209,7 @@ const PrintLogsPage = () => {
                                         </h3>
                                         {!open && latest && (
                                             <div className="text-muted" style={{ fontSize: '0.78rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                Latest: {meta(latest.action).label} · {formatDate(latest.created_at)}
+                                                <Chip action={latest.action} /> <span title={formatDate(latest.created_at)}>{ago(latest.created_at)}</span>
                                             </div>
                                         )}
                                     </div>
@@ -189,8 +225,8 @@ const PrintLogsPage = () => {
                                             <div key={ev.id} style={{ position: 'relative' }}>
                                                 <span style={{ position: 'absolute', left: '-1.28rem', top: '3px', width: '10px', height: '10px', borderRadius: '50%', background: m.color, border: '2px solid var(--surface)' }} />
                                                 <div style={{ fontSize: '0.87rem', fontWeight: 600, color: 'var(--text-strong)' }}>{m.label}</div>
-                                                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                                                    {formatDate(ev.created_at)}{ev.user_name ? ` · ${ev.user_name}` : ''}
+                                                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }} title={formatDate(ev.created_at)}>
+                                                    {ago(ev.created_at)}{ev.user_name ? ` · ${ev.user_name}` : ''}
                                                 </div>
                                                 {ev.details && <div style={{ fontSize: '0.78rem', color: 'var(--text-body)', marginTop: '2px' }}>{ev.details}</div>}
                                             </div>

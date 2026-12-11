@@ -1,0 +1,845 @@
+/* ============================================================================
+   Sign-in screen, its button states, and the hand-overs in and out of the app
+   ----------------------------------------------------------------------------
+   Layout:  a brand pane on one side, the sign-in card on the other.
+   Flow:    idle -> processing -> success -> the screen fades out -> the hub rises in.
+   Return:  after a sign-OUT the whole screen rises back in (one calm fade, no replay of the
+            long entrance). The class on <body> that says so is `just-logged-out`.
+
+   Every colour is a token declared for both themes below. Dark mode re-declares the same
+   names (orange accent instead of blue, black glass). All motion sits inside
+   `prefers-reduced-motion: no-preference`; the reduced version is the same flow with no
+   movement — states still change, the waits are skipped in login.js.
+
+   Crisp text: nothing that carries text is scaled or rotated. Only icons rotate/scale. The one
+   whole-screen scale(.99) is the 440ms EXIT, when nothing is being read.
+   ============================================================================ */
+
+/* ---------- 1. Tokens ---------- */
+:root {
+    --lt-bg: linear-gradient(135deg, #e8eff9 0%, #f5f8fd 55%, #eef3fa 100%);
+    --lt-brand-bg: linear-gradient(160deg, #071d38 0%, #0d3566 55%, #14407a 100%);
+    --lt-primary: #174c86;
+    --lt-text: #0f172a;
+    --lt-label: #334155;
+    --lt-muted: #475569;
+    --lt-faint: #64748b;
+
+    --lt-card-fill: rgba(255, 255, 255, 0.82);
+    --lt-card-line: rgba(255, 255, 255, 0.75);
+    --lt-card-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.85),
+        0 30px 70px -28px rgba(11, 42, 78, 0.55),
+        0 10px 24px -12px rgba(11, 42, 78, 0.25);
+    --lt-band: linear-gradient(135deg, #0b2a4e 0%, #14407a 100%);
+    --lt-band-edge: #f2b632;
+    --lt-band-text: #ffffff;
+    --lt-band-sub: rgba(255, 255, 255, 0.8);
+
+    --lt-field-bg: rgba(255, 255, 255, 0.92);
+    --lt-field-line: #8b9bb0;
+    --lt-icon: #64748b;
+
+    --lt-danger: #b91c1c;
+    --lt-danger-line: #dc2626;
+    --lt-danger-glow: rgba(220, 38, 38, 0.16);
+    --lt-danger-bg: rgba(220, 38, 38, 0.08);
+    --lt-warn: #92400e;
+    --lt-ok-text: #157f49;
+
+    --lt-btn-top: #2f6bea;
+    --lt-btn-bot: #1f57d6;
+    --lt-btn-line: #173fa3;
+    --lt-btn-text: #ffffff;
+    --lt-btn-hi: rgba(255, 255, 255, 0.38);
+    --lt-btn-edge: rgba(8, 20, 55, 0.4);
+    --lt-btn-glow: rgba(37, 99, 235, 0.55);
+    --lt-ok-top: #187f4a;
+    --lt-ok-bot: #137a44;
+    --lt-ok-line: #0e5a32;
+    --lt-ok-ring: rgba(31, 157, 99, 0.45);
+    --lt-spin-track: rgba(255, 255, 255, 0.35);
+    --lt-spin-head: #ffffff;
+    --lt-sweep: rgba(255, 255, 255, 0.85);
+
+    /* Brand-pane art */
+    --lt-glow-a: rgba(80, 150, 255, 0.30);
+    --lt-glow-b: rgba(242, 182, 50, 0.18);
+    --lt-glow-c: rgba(20, 184, 166, 0.18);
+    --lt-grid: rgba(255, 255, 255, 0.06);
+    --lt-grid-lit: rgba(255, 255, 255, 0.34);
+    --lt-accent: #f2b632;
+    --lt-fcard-fill: rgba(255, 255, 255, 0.08);
+    --lt-fcard-line: rgba(255, 255, 255, 0.18);
+    --lt-glare: rgba(255, 255, 255, 0.22);
+    --lt-status-ok: #157f49;
+    --lt-status-down: #92400e;
+
+    --lt-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --lt-ease-out: cubic-bezier(0.33, 0, 0.2, 1);
+    --lt-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+:root[data-theme='dark'] {
+    --lt-bg: linear-gradient(135deg, #0a0a0b 0%, #131110 60%, #1b130d 100%);
+    --lt-brand-bg: linear-gradient(160deg, #050506 0%, #14100d 55%, #2a1608 100%);
+    --lt-primary: #ff8a2e;
+    --lt-text: #f1f5f9;
+    --lt-label: #d5dce6;
+    --lt-muted: #a8b3c4;
+    --lt-faint: #8d98aa;
+
+    --lt-card-fill: rgba(14, 14, 16, 0.8);
+    --lt-card-line: rgba(255, 255, 255, 0.12);
+    --lt-card-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 34px 80px -28px rgba(0, 0, 0, 0.85),
+        0 10px 24px -12px rgba(0, 0, 0, 0.6);
+    --lt-band: linear-gradient(135deg, #0a0a0b 0%, #2a1608 100%);
+    --lt-band-sub: rgba(255, 255, 255, 0.78);
+
+    --lt-field-bg: rgba(255, 255, 255, 0.06);
+    --lt-field-line: rgba(255, 255, 255, 0.3);
+    --lt-icon: #a8b3c4;
+
+    --lt-danger: #fca5a5;
+    --lt-danger-line: #f87171;
+    --lt-danger-glow: rgba(248, 113, 113, 0.2);
+    --lt-danger-bg: rgba(248, 113, 113, 0.1);
+    --lt-warn: #fcd34d;
+    --lt-ok-text: #4ade80;
+
+    --lt-btn-top: #ffa35c;
+    --lt-btn-bot: #e25b00;
+    --lt-btn-line: #a84300;
+    --lt-btn-text: #1a0a00;
+    --lt-btn-hi: rgba(255, 255, 255, 0.5);
+    --lt-btn-edge: rgba(90, 30, 0, 0.5);
+    --lt-btn-glow: rgba(255, 106, 0, 0.5);
+    --lt-spin-track: rgba(26, 10, 0, 0.3);
+    --lt-spin-head: #1a0a00;
+    --lt-sweep: rgba(255, 255, 255, 0.7);
+
+    --lt-glow-a: rgba(255, 106, 0, 0.22);
+    --lt-glow-b: rgba(255, 140, 50, 0.14);
+    --lt-glow-c: rgba(190, 70, 20, 0.18);
+    --lt-grid: rgba(255, 255, 255, 0.05);
+    --lt-grid-lit: rgba(255, 138, 46, 0.5);
+    --lt-accent: #ff8a2e;
+    --lt-glare: rgba(255, 255, 255, 0.08);
+    --lt-status-ok: #4ade80;
+    --lt-status-down: #fcd34d;
+}
+
+/* ---------- 2. Layout ---------- */
+.lt-shell {
+    position: relative;
+    isolation: isolate;
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+    background: var(--lt-bg);
+    color: var(--lt-text);
+    overflow: hidden;
+}
+
+.lt-brand {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 28px;
+    padding: 64px clamp(32px, 6vw, 88px);
+    color: #ffffff;
+    background: var(--lt-brand-bg);
+    overflow: hidden;
+}
+.lt-brand-mark {
+    width: 64px;
+    height: 64px;
+    display: grid;
+    place-items: center;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 14px -6px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+.lt-brand-mark img { width: 40px; height: 40px; border-radius: 10px; }
+.lt-brand-name {
+    margin: 0;
+    color: #ffffff;
+    font-family: 'IBM Plex Sans Condensed', 'Inter', 'Segoe UI', sans-serif;
+    font-weight: 600;
+    font-size: clamp(2.4rem, 4.2vw, 3.4rem);
+    letter-spacing: -0.015em;
+    line-height: 1.05;
+}
+.lt-brand-tag { margin: 0; max-width: 28rem; font-size: 1.08rem; line-height: 1.6; color: rgba(255, 255, 255, 0.86); }
+.lt-brand-points { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.lt-brand-points li { display: flex; align-items: center; gap: 12px; font-size: 0.98rem; color: rgba(255, 255, 255, 0.9); }
+.lt-brand > .lt-enter,
+.lt-brand > .lt-brand-points { position: relative; z-index: 2; }
+.lt-brand-points svg { flex: none; width: 18px; height: 18px; fill: none; stroke: #f2b632; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+:root[data-theme='dark'] .lt-brand-points svg { stroke: #ff8a2e; }
+
+/* Three concentric rings of fine line art. Dashed, so that their slow rotation is visible. */
+.lt-rings {
+    position: absolute;
+    right: -20%;
+    bottom: -24%;
+    width: min(80vmin, 780px);
+    aspect-ratio: 1;
+    opacity: 0.6;
+    pointer-events: none;
+}
+.lt-rings circle {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.32);
+    stroke-width: 1.2;
+    transform-box: fill-box;
+    transform-origin: center;
+}
+.lt-ring-1 { stroke-dasharray: 2 11; }
+.lt-ring-2 { stroke-dasharray: 38 16; stroke: rgba(255, 255, 255, 0.2); }
+.lt-ring-3 { stroke-dasharray: 1 5; }
+
+.lt-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 24px;
+}
+
+@media (max-width: 899px) {
+    .lt-shell { grid-template-columns: minmax(0, 1fr); }
+    /* The card carries its own brand band, so the pane is spare on a narrow screen. */
+    .lt-brand { display: none; }
+}
+
+/* ---------- 3. The card ---------- */
+.lt-card {
+    --dx-glare: var(--lt-glare);
+    position: relative;
+    width: 100%;
+    max-width: 448px;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 20px;
+    background: var(--lt-card-fill);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    border: 1px solid var(--lt-card-line);
+    box-shadow: var(--lt-card-shadow);
+}
+
+.lt-band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 22px 28px;
+    color: var(--lt-band-text);
+    background: var(--lt-band);
+    border-bottom: 3px solid var(--lt-band-edge);
+}
+.lt-band-mark {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.lt-band-mark img { width: 24px; height: 24px; border-radius: 6px; }
+.lt-band-title {
+    margin: 0;
+    color: var(--lt-band-text);
+    font-family: 'IBM Plex Sans Condensed', 'Inter', 'Segoe UI', sans-serif;
+    font-weight: 600;
+    font-size: 1.3rem;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+}
+.lt-band-sub { margin: 2px 0 0; font-size: 0.82rem; color: var(--lt-band-sub); }
+.lt-badge {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #ffffff;
+    white-space: nowrap;
+}
+.lt-badge svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.lt-body { padding: 28px; }
+.lt-title { margin: 0 0 4px; font-size: 1.45rem; font-weight: 700; color: var(--lt-text); letter-spacing: -0.01em; }
+.lt-subtitle { margin: 0 0 22px; font-size: 0.93rem; color: var(--lt-muted); }
+
+
+/* ---------- 3b. Brand pane art ---------- */
+.lt-brand-for { margin: -14px 0 0; font-size: 1.05rem; color: rgba(255, 255, 255, 0.82); }
+.lt-brand-for b { color: var(--lt-accent); font-weight: 700; }
+.lt-word-wrap { display: inline-block; min-width: 6.4em; vertical-align: bottom; }
+.lt-word { display: inline-block; }
+
+/* Slow glows: big soft gradients that drift behind the text. */
+.lt-glows, .lt-bgrid { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.lt-glows { overflow: hidden; }
+.lt-glows i { position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%; }
+.lt-glows i:nth-child(1) { left: -22vmax; top: -30vmax; background: radial-gradient(closest-side, var(--lt-glow-a), transparent); }
+.lt-glows i:nth-child(2) { right: -26vmax; top: 8vh; background: radial-gradient(closest-side, var(--lt-glow-b), transparent); }
+.lt-glows i:nth-child(3) { left: 6vw; bottom: -40vmax; background: radial-gradient(closest-side, var(--lt-glow-c), transparent); }
+
+.lt-bgrid {
+    background-image:
+        linear-gradient(var(--lt-grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--lt-grid) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 40% 50%, #000 15%, transparent 100%);
+    mask-image: radial-gradient(ellipse 90% 80% at 40% 50%, #000 15%, transparent 100%);
+}
+/* The same grid, brighter, shown only in a soft circle under the pointer. */
+.lt-bgrid--lit {
+    background-image:
+        linear-gradient(var(--lt-grid-lit) 1px, transparent 1px),
+        linear-gradient(90deg, var(--lt-grid-lit) 1px, transparent 1px);
+    -webkit-mask-image: radial-gradient(circle 120px at var(--lt-lx, -999px) var(--lt-ly, -999px), #000 0%, transparent 100%);
+    mask-image: radial-gradient(circle 120px at var(--lt-lx, -999px) var(--lt-ly, -999px), #000 0%, transparent 100%);
+    opacity: 0;
+}
+.lt-brand[data-lit='1'] .lt-bgrid--lit { opacity: 1; }
+@media (hover: none), (prefers-reduced-motion: reduce) { .lt-bgrid--lit { display: none; } }
+
+/* The checklist ticks draw themselves in (the lines are visible as normal under reduced motion). */
+.lt-brand-points svg path { stroke-dasharray: 24; stroke-dashoffset: 0; }
+
+/* Floating glass cards. Hidden when the pane is too small to hold them without touching the
+   text: they live in the bands above and below the copy, and the middle one needs a wide pane. */
+.lt-floats { position: absolute; inset: 0; z-index: 1; pointer-events: none; display: none; }
+@media (min-width: 1040px) and (min-height: 780px) { .lt-floats { display: block; } }
+.lt-fcard { position: absolute; width: 232px; }
+.lt-fcard--a { top: 6%; right: 6%; }
+.lt-fcard--b { top: 40%; right: 3%; display: none; }
+.lt-fcard--c { bottom: 6%; right: 15%; }
+@media (min-width: 1660px) { .lt-fcard--b { display: block; } }
+.lt-fcard-in {
+    padding: 12px 16px 14px;
+    border-radius: 16px;
+    background: var(--lt-fcard-fill);
+    border: 1px solid var(--lt-fcard-line);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 18px 40px -22px rgba(0, 0, 0, 0.6);
+}
+.lt-fcard-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(255, 255, 255, 0.85); }
+.lt-fcard-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lt-accent); }
+.lt-ill { display: block; overflow: visible; }
+.lt-ill .lt-bar { fill: rgba(255, 255, 255, 0.34); }
+.lt-ill .lt-bar--dim { fill: rgba(255, 255, 255, 0.16); }
+.lt-t-line { stroke: rgba(255, 255, 255, 0.3); stroke-width: 2; stroke-linecap: round; }
+.lt-t-dot { fill: var(--lt-accent); }
+.lt-p-tick { stroke: var(--lt-accent); stroke-width: 2.4; stroke-linecap: round; opacity: 0.85; }
+.lt-p-core { fill: rgba(255, 255, 255, 0.16); }
+
+.lt-ill--logi { width: 200px; }
+.lt-gauge {
+    height: 9px;
+    margin: 4px 0 8px;
+    border-radius: 3px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.18);
+    -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+    mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+}
+.lt-gauge i { display: block; width: 100%; height: 100%; background: var(--lt-accent); transform-origin: left center; transform: scaleX(0.7); }
+.lt-route { position: relative; width: 200px; height: 40px; }
+.lt-route svg { display: block; position: absolute; inset: 0; }
+.lt-route-line { fill: none; stroke: rgba(255, 255, 255, 0.34); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; }
+.lt-route-end { fill: rgba(255, 255, 255, 0.5); }
+.lt-route-dot {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 10px;
+    height: 10px;
+    margin: -5px 0 0 -5px;
+    border-radius: 50%;
+    background: var(--lt-accent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--lt-accent) 28%, transparent);
+    offset-path: path('M16 28 C60 2 120 44 184 12');
+    offset-distance: 0%;
+}
+
+/* ---------- 3c. Greeting line is a heading; the status line sits under the footer ---------- */
+.lt-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 10px 0 0;
+    font-size: 0.78rem;
+    color: var(--lt-muted);
+}
+.lt-status-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--lt-faint); }
+.lt-status[data-state='ok'] .lt-status-dot { background: var(--lt-status-ok); }
+.lt-status[data-state='down'] .lt-status-dot { background: var(--lt-status-down); }
+.lt-status[data-state='down'] { color: var(--lt-warn); font-weight: 600; }
+
+/* The card never moves under the pointer: cancel the generic tilt, keep only the glare. */
+.lt-card.dx-tilt.dx-tilt:hover,
+.lt-card.dx-tilt.dx-tilt:active { transform: none; }
+
+/* ---------- 4. Fields ---------- */
+.lt-field { margin-bottom: 18px; }
+.lt-label {
+    display: block;
+    margin-bottom: 7px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--lt-label);
+    transition: color 160ms ease-out;
+}
+.lt-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 50px;
+    padding: 0 12px 0 14px;
+    border: 1.5px solid var(--lt-field-line);
+    border-radius: 12px;
+    background: var(--lt-field-bg);
+}
+.lt-ico {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    color: var(--lt-icon);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: color 160ms ease-out;
+}
+.lt-input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--lt-text);
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: 500;
+}
+.lt-box .lt-input,
+.lt-box .lt-input:focus,
+:root[data-theme='dark'] .lt-box .lt-input,
+:root[data-theme='dark'] .lt-box .lt-input:focus {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    outline: 0;
+    color: var(--lt-text);
+}
+.lt-input::placeholder { color: var(--lt-faint); font-weight: 400; }
+/* Browsers paint autofilled fields their own colour; keep the box's look. */
+.lt-box .lt-input:-webkit-autofill {
+    -webkit-text-fill-color: var(--lt-text);
+    transition: background-color 600000s 0s;
+}
+
+/* Focus: the box rises 1px, the border and label and icon take the primary colour, and a soft
+   glow plus a lower shadow fade in. (Whole pixel, so the text stays crisp.) */
+.lt-box:focus-within {
+    transform: translateY(-1px);
+    border-color: var(--lt-primary);
+    box-shadow:
+        0 0 0 4px color-mix(in srgb, var(--lt-primary) 20%, transparent),
+        0 8px 16px -10px color-mix(in srgb, var(--lt-primary) 55%, transparent);
+}
+.lt-field:focus-within .lt-label,
+.lt-field:focus-within .lt-ico { color: var(--lt-primary); }
+
+/* Tick: pops in as soon as the field has text. */
+.lt-tick {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    color: var(--lt-ok-text);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0;
+    scale: 0.55;
+}
+.lt-field.is-filled .lt-tick { opacity: 1; scale: 1; }
+
+/* Padlock: body + a shut shackle + an ajar one. Revealing the password lifts the shackle and
+   swaps it, tints the body and turns the icon primary. */
+.lt-lock .lt-lock-body { fill: transparent; }
+.lt-lock .lt-shackle { transform-box: view-box; transform-origin: 12px 11px; }
+.lt-lock .lt-shackle-ajar { opacity: 0; }
+.lt-field.is-revealed .lt-ico.lt-lock { color: var(--lt-primary); }
+.lt-field.is-revealed .lt-lock-body { fill: color-mix(in srgb, var(--lt-primary) 24%, transparent); }
+.lt-field.is-revealed .lt-shackle { transform: translateY(-2px); }
+.lt-field.is-revealed .lt-shackle-shut { opacity: 0; }
+.lt-field.is-revealed .lt-shackle-ajar { opacity: 1; }
+
+/* Eye button: two drawings in one 32px circle. */
+.lt-eye {
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--lt-icon);
+    cursor: pointer;
+}
+.lt-eye:hover { background: color-mix(in srgb, var(--lt-primary) 10%, transparent); color: var(--lt-primary); }
+.lt-eye:focus-visible { outline: 2px solid var(--lt-primary); outline-offset: 1px; }
+.lt-eye svg {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.lt-eye-shut { opacity: 0; transform: translateY(2px) scale(0.85); }
+.lt-eye.is-revealed .lt-eye-open { opacity: 0; transform: scaleY(0.2); }
+.lt-eye.is-revealed .lt-eye-shut { opacity: 1; transform: none; }
+
+/* Caps Lock line: expands under the password field. */
+.lt-caps {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--lt-warn);
+}
+.lt-caps.is-on { max-height: 28px; opacity: 1; padding-top: 8px; }
+.lt-caps svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Wrong or empty: label, border, icon turn red; the tick hides; the box shakes. */
+.lt-field.has-error .lt-label { color: var(--lt-danger); }
+.lt-field.has-error .lt-box { border-color: var(--lt-danger-line); box-shadow: 0 0 0 4px var(--lt-danger-glow); }
+.lt-field.has-error .lt-ico { color: var(--lt-danger-line); }
+.lt-field.has-error .lt-tick { opacity: 0; scale: 0.55; }
+
+.lt-alert {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin: 0 0 16px;
+    padding: 11px 13px;
+    border: 1px solid var(--lt-danger-line);
+    border-radius: 10px;
+    background: var(--lt-danger-bg);
+    color: var(--lt-danger);
+    font-size: 0.86rem;
+    font-weight: 600;
+    line-height: 1.45;
+}
+.lt-alert svg { flex: none; width: 16px; height: 16px; margin-top: 1px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.lt-foot { margin: 16px 0 0; text-align: center; font-size: 0.8rem; color: var(--lt-muted); }
+
+/* ---------- 5. The Sign In button: idle -> processing -> success ---------- */
+.lt-submit {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    height: 50px;
+    padding: 0 18px;
+    border: 1px solid var(--lt-btn-line);
+    border-radius: 12px;
+    background: linear-gradient(180deg, var(--lt-btn-top), var(--lt-btn-bot));
+    color: var(--lt-btn-text);
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    box-shadow:
+        inset 0 1px 0 var(--lt-btn-hi),
+        inset 0 -1px 0 var(--lt-btn-edge),
+        0 1px 2px rgba(15, 23, 42, 0.25),
+        0 10px 18px -10px var(--lt-btn-glow);
+}
+.lt-submit:hover:not(:disabled) {
+    box-shadow:
+        inset 0 1px 0 var(--lt-btn-hi),
+        inset 0 -1px 0 var(--lt-btn-edge),
+        0 1px 2px rgba(15, 23, 42, 0.25),
+        0 14px 22px -10px var(--lt-btn-glow);
+}
+.lt-submit:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.34);
+}
+.lt-submit:focus-visible { outline: 3px solid var(--lt-primary); outline-offset: 3px; }
+
+.lt-submit.is-processing { cursor: progress; }
+.lt-submit.is-processing:disabled,
+.lt-submit.is-success:disabled { opacity: 1; }
+.lt-submit.is-success {
+    background: linear-gradient(180deg, var(--lt-ok-top), var(--lt-ok-bot));
+    border-color: var(--lt-ok-line);
+    color: #ffffff;
+}
+
+.lt-spinner {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--lt-spin-track);
+    border-top-color: var(--lt-spin-head);
+    border-radius: 50%;
+}
+/* A highlight sweeps along the bottom edge while it works. */
+.lt-submit.is-processing::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 38%;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--lt-sweep), transparent);
+    transform: translateX(-100%);
+}
+.lt-check { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+.lt-check path { stroke-dasharray: 24; stroke-dashoffset: 0; }
+
+/* ---------- 6. Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    /* Entrance: card and band rise 14px; the content follows with a short stagger. */
+    .lt-enter { animation: lt-up 520ms var(--lt-ease) both; animation-delay: var(--d, 0ms); }
+    @keyframes lt-up {
+        from { opacity: 0; transform: translateY(14px); }
+        to { opacity: 1; transform: none; }
+    }
+    /* After a sign-OUT the long entrance does not replay; the whole screen fades in instead. */
+    body.just-logged-out .lt-enter { animation: none; }
+    body.just-logged-out .lt-shell { animation: lt-rise 460ms var(--lt-ease-out) both; }
+    @keyframes lt-rise {
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: none; }
+    }
+
+    /* Brand pane: the logo floats, the rings turn very slowly. */
+    .lt-brand-mark { animation: lt-float 4.6s ease-in-out infinite alternate; }
+    @keyframes lt-float {
+        from { transform: translateY(0); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 14px -6px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+        to { transform: translateY(-4px); box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3), 0 16px 22px -8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+    }
+    .lt-ring-1 { animation: lt-turn 120s linear infinite; }
+    .lt-ring-2 { animation: lt-turn 180s linear infinite reverse; }
+    .lt-ring-3 { animation: lt-turn 150s linear infinite; }
+    @keyframes lt-turn { to { transform: rotate(360deg); } }
+
+    /* Fields */
+    .lt-box { transition: transform 220ms var(--lt-ease), border-color 160ms ease-out, box-shadow 280ms ease-out; }
+    .lt-tick { transition: opacity 300ms ease-out, scale 300ms var(--lt-spring); }
+    .lt-lock .lt-lock-body { transition: fill 220ms ease-out; }
+    .lt-lock .lt-shackle { transition: transform 360ms var(--lt-spring), opacity 160ms ease-out; }
+    .lt-eye { transition: background-color 160ms ease-out, color 160ms ease-out; }
+    .lt-eye svg { transition: opacity 160ms ease-out, transform 260ms ease-out; }
+    .lt-caps { transition: max-height 240ms ease-out, opacity 240ms ease-out, padding 240ms ease-out; }
+    /* Shake uses the individual `translate` property, so it composes with the focus rise. */
+    .lt-box.is-shaking { animation: lt-shake 380ms ease-in-out; }
+    @keyframes lt-shake {
+        0% { translate: 0; }
+        20% { translate: -7px; }
+        45% { translate: 6px; }
+        65% { translate: -4px; }
+        85% { translate: 2px; }
+        100% { translate: 0; }
+    }
+
+    /* Button */
+    .lt-submit {
+        transition:
+            transform 140ms cubic-bezier(0.2, 0.8, 0.3, 1),
+            box-shadow 200ms ease-out,
+            background-color 260ms ease-out,
+            border-color 260ms ease-out;
+    }
+    .lt-submit:hover:not(:disabled) { transform: translateY(-2px); }
+    .lt-spinner { animation: lt-spin 700ms linear infinite; }
+    @keyframes lt-spin { to { transform: rotate(360deg); } }
+    .lt-submit.is-processing::after { animation: lt-sweep 1.1s ease-in-out infinite; }
+    @keyframes lt-sweep { to { transform: translateX(300%); } }
+    .lt-check path { stroke-dashoffset: 24; animation: lt-draw 380ms 60ms ease-out forwards; }
+    @keyframes lt-draw { to { stroke-dashoffset: 0; } }
+    .lt-submit.is-success { animation: lt-ring 700ms ease-out; }
+    @keyframes lt-ring {
+        from { box-shadow: inset 0 1px 0 var(--lt-btn-hi), 0 0 0 0 var(--lt-ok-ring); }
+        to { box-shadow: inset 0 1px 0 var(--lt-btn-hi), 0 0 0 14px transparent; }
+    }
+
+
+    /* ----- Brand pane: glows drift, the pointer shifts everything a few pixels ----- */
+    .lt-glows i:nth-child(1) { animation: lt-drift-a 48s ease-in-out infinite alternate; }
+    .lt-glows i:nth-child(2) { animation: lt-drift-b 60s ease-in-out infinite alternate; }
+    .lt-glows i:nth-child(3) { animation: lt-drift-c 40s ease-in-out infinite alternate; }
+    @keyframes lt-drift-a { to { transform: translate3d(8vw, 6vh, 0) scale(1.08); } }
+    @keyframes lt-drift-b { to { transform: translate3d(-9vw, 8vh, 0) scale(0.94); } }
+    @keyframes lt-drift-c { to { transform: translate3d(6vw, -7vh, 0) scale(1.1); } }
+    .lt-glows { translate: calc(var(--lt-px, 0) * -16px) calc(var(--lt-py, 0) * -10px); transition: translate 600ms var(--lt-ease); }
+    .lt-bgrid { translate: calc(var(--lt-px, 0) * -7px) calc(var(--lt-py, 0) * -5px); transition: translate 600ms var(--lt-ease); }
+    .lt-bgrid--lit { transition: translate 600ms var(--lt-ease), opacity 500ms ease-out; }
+    .lt-rings { translate: calc(var(--lt-px, 0) * 20px) calc(var(--lt-py, 0) * 14px); transition: translate 700ms var(--lt-ease); }
+    .lt-ring-2 { animation-name: lt-turn, lt-breathe; animation-duration: 180s, 9s; animation-timing-function: linear, ease-in-out; animation-iteration-count: infinite; animation-direction: reverse, alternate; }
+    @keyframes lt-breathe { from { opacity: 0.55; } to { opacity: 1; } }
+
+    /* The rotating word rises in. */
+    .lt-word { animation: lt-word-in 420ms var(--lt-ease) both; }
+    @keyframes lt-word-in { from { opacity: 0; transform: translateY(10px); } }
+
+    /* Checklist ticks draw themselves, one after another. */
+    .lt-brand-points svg path { animation: lt-tick-draw 420ms ease-out backwards; animation-delay: calc(var(--d, 0ms) + 260ms); }
+    @keyframes lt-tick-draw { from { stroke-dashoffset: 24; } }
+
+    /* Floating cards: the outer one follows the pointer (translate), the inner one bobs (transform). */
+    .lt-fcard {
+        translate: calc(var(--lt-px, 0) * var(--depth, 1) * -16px) calc(var(--lt-py, 0) * var(--depth, 1) * -11px);
+        transition: translate 600ms var(--lt-ease);
+    }
+    .lt-fcard-in { animation: lt-bob var(--bob, 7s) ease-in-out infinite alternate; }
+    @keyframes lt-bob { from { transform: translateY(-4px); } to { transform: translateY(5px); } }
+
+    /* What each card draws, on a loop. */
+    .lt-t-dot { transform-box: fill-box; transform-origin: center; animation: lt-t-dot 4.8s ease-in-out infinite; animation-delay: calc(var(--k, 0) * 0.7s); }
+    @keyframes lt-t-dot {
+        0%, 100% { opacity: 0.4; transform: scale(0.8); }
+        14%, 34% { opacity: 1; transform: scale(1.15); }
+        50% { opacity: 0.6; transform: scale(0.95); }
+    }
+    .lt-t-line { stroke-dasharray: 1; animation: lt-t-line 4.8s ease-in-out infinite; animation-delay: calc(var(--k, 0) * 0.7s + 0.3s); }
+    @keyframes lt-t-line { 0% { stroke-dashoffset: 1; } 28%, 100% { stroke-dashoffset: 0; } }
+    .lt-p-tick { animation: lt-p-tick 3.6s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 0.1s); }
+    @keyframes lt-p-tick { 0%, 100% { opacity: 0.2; } 20%, 45% { opacity: 1; } }
+    .lt-gauge i { animation: lt-gauge-fill 5.4s ease-in-out infinite alternate; }
+    @keyframes lt-gauge-fill { from { transform: scaleX(0.28); } to { transform: scaleX(0.9); } }
+    .lt-route-dot { animation: lt-route 4.4s ease-in-out infinite; }
+    @keyframes lt-route { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+
+    /* The Sign In button: a sheen sweeps across it when hovered. */
+    .lt-submit::before {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 42%;
+        background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+        transform: translateX(-130%) skewX(-18deg);
+        pointer-events: none;
+    }
+    .lt-submit:hover:not(:disabled)::before { animation: lt-sheen 720ms var(--lt-ease) 1; }
+    @keyframes lt-sheen { to { transform: translateX(320%) skewX(-18deg); } }
+
+    /* Status dot: a ring pulses out of it while the server is up. */
+    .lt-status[data-state='ok'] .lt-status-dot::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: var(--lt-status-ok);
+        animation: lt-status-ping 2.4s ease-out infinite;
+    }
+    @keyframes lt-status-ping { from { transform: scale(1); opacity: 0.55; } to { transform: scale(2.6); opacity: 0; } }
+    .lt-status-dot { transition: background-color 300ms ease-out; }
+
+    /* Hand-over: the sign-in screen fades out (440ms) before the hub rises in. */
+    .lt-shell.is-handover { animation: lt-exit 440ms var(--lt-ease-out) forwards; pointer-events: none; }
+    @keyframes lt-exit {
+        from { opacity: 1; transform: none; }
+        to { opacity: 0; transform: scale(0.99); }
+    }
+}
+
+/* Reduced motion: the same flow without movement. The states still change. */
+@media (prefers-reduced-motion: reduce) {
+    .lt-p-tick { opacity: 0.85; }
+    .lt-route-dot { offset-distance: 50%; }
+    .lt-spinner { animation: lt-spin-slow 1.6s linear infinite; }
+    @keyframes lt-spin-slow { to { transform: rotate(360deg); } }
+    .lt-shell.is-handover { opacity: 0; }
+}
+
+/* ---------- 7. Sign-out: one calm dissolve ---------- */
+/* Everything — sidebar, page, navbar, an open hub — fades together as a single layer. No
+   swings, sinks or scaling. pointer-events off so nothing can be clicked half-gone. */
+@media (prefers-reduced-motion: no-preference) {
+    body.signing-out #root {
+        animation: lt-dissolve 420ms var(--lt-ease-out) forwards;
+        pointer-events: none;
+    }
+    @keyframes lt-dissolve { from { opacity: 1; } to { opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) {
+    body.signing-out #root { opacity: 0; pointer-events: none; }
+}
+
+/* ---------- 8. Print ---------- */
+@media print {
+    .lt-rings, .lt-brand, .dx-backdrop { display: none !important; }
+}
+
+/* ---------- 8. Notices, richer errors, remember-me, footer ---------- */
+/* Why you are here: a calm, one-line banner above the form (session expired, signed out). */
+.lt-notice {
+    display: flex; align-items: center; gap: 10px; margin: 0 0 16px; padding: 10px 12px; border-radius: 10px;
+    font-size: 0.86rem; font-weight: 600; line-height: 1.4;
+    color: var(--lt-primary); border: 1px solid color-mix(in srgb, var(--lt-primary) 35%, transparent); background: color-mix(in srgb, var(--lt-primary) 9%, transparent);
+}
+.lt-notice.is-expired, .lt-notice.is-terminated { color: var(--lt-warn); border-color: color-mix(in srgb, var(--lt-warn) 40%, transparent); background: color-mix(in srgb, var(--lt-warn) 10%, transparent); }
+.lt-notice svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.lt-notice span { flex: 1; }
+.lt-notice-x { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 1.2rem; line-height: 1; cursor: pointer; opacity: 0.7; }
+.lt-notice-x:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+
+/* An error with a headline and, for a device problem, the steps to fix it. */
+.lt-alert-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lt-alert-body strong { font-weight: 750; }
+.lt-alert-body span { font-weight: 550; overflow-wrap: anywhere; }
+.lt-alert-steps { margin: 8px 0 0; padding: 0 0 0 20px; list-style: decimal; font-weight: 550; }
+.lt-alert-steps li { margin: 2px 0; padding-left: 2px; display: list-item; }
+.lt-alert.is-lock, .lt-alert.is-server { color: var(--lt-warn); border-color: color-mix(in srgb, var(--lt-warn) 45%, transparent); background: color-mix(in srgb, var(--lt-warn) 10%, transparent); }
+
+.lt-remember { display: flex; align-items: center; gap: 9px; margin: 2px 0 14px; font-size: 0.84rem; color: var(--lt-muted); cursor: pointer; user-select: none; }
+.lt-remember input { width: 16px; height: 16px; margin: 0; accent-color: var(--lt-primary); cursor: pointer; }
+
+.lt-submit:disabled:not(.is-processing):not(.is-success) { opacity: 0.6; cursor: not-allowed; }
+.lt-copy { margin: 0; padding: 0; border: 0; background: transparent; font: inherit; font-weight: 700; color: var(--lt-primary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.lt-meta { margin: 8px 0 0; text-align: center; font-size: 0.72rem; color: var(--lt-faint); }

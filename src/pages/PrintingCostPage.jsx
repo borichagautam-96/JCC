@@ -4,6 +4,12 @@ import { formatDate } from '../utils/datetime';
 import CostEditor from '../components/CostEditor';
 import DatePicker from '../components/DatePicker';
 import MonthlyReportPanel from '../components/MonthlyReportPanel';
+import Select from '../components/Select';
+import PageSkeleton from '../components/PageSkeleton';
+import PageHero from '../components/PageHero';
+import EmptyState from '../components/EmptyState';
+import Collapse from '../components/Collapse';
+import { Coins } from 'lucide-react';
 
 // Printing cost — the entry point for the costing module.
 //
@@ -200,6 +206,7 @@ const PrintingCostPage = () => {
     // by default — Paper & Printing alone can run 40+ lines, too long to scan flat.
     const [openGroups, setOpenGroups] = useState({});
     const toggleGroup = (g) => setOpenGroups((prev) => ({ ...prev, [g]: !prev[g] }));
+    const [rateSearch, setRateSearch] = useState('');
 
     // Annexures grouped by the requestor's manager (single level — manager_id on the
     // user, not a full org-chart rollup). Sorted server-side, manager-less last, so
@@ -411,10 +418,15 @@ const PrintingCostPage = () => {
     }, [activeCode, canSeeRates]);
 
     if (loading) {
-        return <div className="flex items-center justify-center" style={{ minHeight: '70vh' }}><div className="spinner"></div></div>;
+        return <PageSkeleton table rows={8} columns={6} />;
     }
 
-    const grouped = (card?.lines || []).reduce((acc, l) => {
+    const rq = rateSearch.trim().toLowerCase();
+    const visibleLines = (card?.lines || []).filter((l) => !rq
+        || [l.service_label, l.paper_size, l.paper_gsm, l.colour_mode, l.variant, l.uom].some((v) => String(v ?? '').toLowerCase().includes(rq)));
+    const allGroupKeys = Object.keys(GROUP_LABEL);
+    const allGroupsOpen = allGroupKeys.every((g) => openGroups[g]);
+    const grouped = visibleLines.reduce((acc, l) => {
         (acc[l.cost_group] = acc[l.cost_group] || []).push(l);
         return acc;
     }, {});
@@ -423,12 +435,11 @@ const PrintingCostPage = () => {
     return (
         <div className="container page-shell">
             <div className="fade-in">
-                <div className="page-header">
-                    <div>
-                        <h1 className="page-title">Printing Cost</h1>
-                        <p className="page-subtitle">Rate cards and what they can price</p>
-                    </div>
-                </div>
+                <PageHero icon={Coins} title="Printing Cost" sub="Rate cards and what they can price"
+                    stats={[
+                        ...(card ? [{ label: 'Rate card', value: card.version.code }, { label: 'Lines', value: card.lines.length }] : []),
+                        ...(pending.annexures.length ? [{ label: 'To approve', value: pending.annexures.length, tone: pending.annexures.some((x) => x.overdue) ? 'bad' : 'warn' }] : []),
+                    ]} />
 
                 {error && (
                     <div className="glass-card" style={{ borderLeft: '3px solid var(--stat-red)', marginBottom: '1rem' }}>
@@ -436,7 +447,7 @@ const PrintingCostPage = () => {
                     </div>
                 )}
 
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+                <div className="pt-tabs" role="tablist">
                     {/* Rate Card is only offered to whoever holds the printer coordinator
                         or operator flag — everyone else lands straight on Annexures,
                         which is a separate permission. */}
@@ -451,7 +462,7 @@ const PrintingCostPage = () => {
                         const count = key === 'pending' ? pending.annexures.length : 0;
                         const overdue = key === 'pending' && pending.annexures.some((a) => a.overdue);
                         return (
-                            <button key={key} className={`btn btn-sm ${tab === key ? 'btn-primary' : 'btn-outline'}`}
+                            <button key={key} className={`pt-tab${tab === key ? ' is-active' : ''}`}
                                     onClick={() => setTab(key)}>
                                 {label}
                                 {count > 0 && (
@@ -574,8 +585,23 @@ const PrintingCostPage = () => {
                             </div>
                         )}
 
-                        {Object.keys(GROUP_LABEL).filter((g) => grouped[g]?.length).map((g) => {
-                            const open = !!openGroups[g];
+                        <div className="glass-card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                            <input className="input-field premium-search-field" style={{ flex: '1 1 260px' }} value={rateSearch}
+                                   onChange={(e) => setRateSearch(e.target.value)} placeholder="Search a service, paper size, GSM or colour…" />
+                            {rateSearch && <button className="btn btn-sm btn-outline" onClick={() => setRateSearch('')}>Clear</button>}
+                            <span className="pt-count">{visibleLines.length} of {card.lines.length} lines</span>
+                            {!rq && (
+                                <button className="btn btn-sm btn-outline" onClick={() => setOpenGroups(allGroupsOpen ? {} : Object.fromEntries(allGroupKeys.map((g) => [g, true])))}>
+                                    {allGroupsOpen ? 'Collapse all' : 'Expand all'}
+                                </button>
+                            )}
+                        </div>
+                        {rq && visibleLines.length === 0 && (
+                            <div className="glass-card"><EmptyState icon="search" title="No rates match" hint="Try a service name or a paper size." /></div>
+                        )}
+
+                        {allGroupKeys.filter((g) => grouped[g]?.length).map((g) => {
+                            const open = !!openGroups[g] || !!rq;
                             return (
                             <div className="glass-card" key={g} style={{ marginBottom: '1rem' }}>
                                 <h3 style={{ margin: 0, color: 'var(--text-strong)', fontSize: '1.05rem', cursor: 'pointer',
@@ -586,7 +612,7 @@ const PrintingCostPage = () => {
                                         ({grouped[g].length})
                                     </span>
                                 </h3>
-                                {open && (
+                                <Collapse open={open}>
                                 <div className="table-container" style={{ marginTop: '0.85rem' }}>
                                     <table className="table">
                                         <thead>
@@ -640,7 +666,7 @@ const PrintingCostPage = () => {
                                         </tbody>
                                     </table>
                                 </div>
-                                )}
+                                </Collapse>
                             </div>
                             );
                         })}
@@ -764,42 +790,42 @@ const PrintingCostPage = () => {
                                        value={filters.q}
                                        onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
                                 {!isTeamViewOnly && (
-                                    <select className="input-field" value={filters.manager}
+                                    <Select className="input-field" value={filters.manager}
                                             onChange={(e) => setFilters((f) => ({ ...f, manager: e.target.value }))}>
                                         <option value="">All managers</option>
                                         {filterOptions.managers.map((m) => (
                                             <option key={m.value} value={m.value}>{m.label}</option>
                                         ))}
-                                    </select>
+                                    </Select>
                                 )}
-                                <select className="input-field" value={filters.member}
+                                <Select className="input-field" value={filters.member}
                                         onChange={(e) => setFilters((f) => ({ ...f, member: e.target.value }))}>
                                     <option value="">All team members</option>
                                     {filterOptions.members.map((m) => (
                                         <option key={m.value} value={m.value}>{m.label}{m.ps ? ` (${m.ps})` : ''}</option>
                                     ))}
-                                </select>
-                                <select className="input-field" value={filters.status}
+                                </Select>
+                                <Select className="input-field" value={filters.status}
                                         onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))}>
                                     <option value="">All statuses</option>
                                     {filterOptions.statuses.map((o) => (
                                         <option key={o.value} value={o.value}>{o.label}</option>
                                     ))}
-                                </select>
-                                <select className="input-field" value={filters.department}
+                                </Select>
+                                <Select className="input-field" value={filters.department}
                                         onChange={(e) => setFilters((f) => ({ ...f, department: e.target.value }))}>
                                     <option value="">All departments</option>
                                     {filterOptions.departments.map((o) => (
                                         <option key={o.value} value={o.value}>{o.label}</option>
                                     ))}
-                                </select>
-                                <select className="input-field" value={filters.debit_code}
+                                </Select>
+                                <Select className="input-field" value={filters.debit_code}
                                         onChange={(e) => setFilters((f) => ({ ...f, debit_code: e.target.value }))}>
                                     <option value="">All debit codes</option>
                                     {filterOptions.debit_codes.map((o) => (
                                         <option key={o.value} value={o.value}>{o.label}</option>
                                     ))}
-                                </select>
+                                </Select>
                                 {/* Bound on completion date — a cost report is about when the
                                     work finished, not when it was requested.
                                     DatePicker rather than <input type="date">: the native

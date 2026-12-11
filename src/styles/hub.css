@@ -1,0 +1,136 @@
+/* ============================================================================
+   Hub (HubPage): top bar with the theme switch and a user menu, a time-aware greeting, module cards
+   that say what is waiting and offer quick actions, and a "continue" row. The glass card material comes
+   from .lg-module-card (index.css) and the tilt from .dx-tilt (depth.css); this file only lays them out.
+   Colours are tokens. Loaded after claimdrawer.css.
+   ============================================================================ */
+
+/* ---------- Top bar ---------- */
+.hub-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 1rem 1.5rem; }
+.hub-brand { display: flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; font-weight: 700; color: var(--text-strong); }
+.hub-bar-right { display: flex; align-items: center; gap: 12px; }
+
+.hub-user {
+    display: inline-flex; align-items: center; gap: 10px; margin: 0; padding: 5px 12px 5px 5px; border-radius: 999px; cursor: pointer; font-family: inherit; text-align: left;
+    color: var(--text-body, #334155); border: 1px solid var(--border, #dbe3ee); background: color-mix(in srgb, var(--surface, #fff) 78%, transparent); box-shadow: none;
+}
+.hub-user:hover { border-color: var(--primary); }
+.hub-user:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.hub-avatar {
+    display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; font-weight: 800; font-size: 0.9rem; color: #fff;
+    background: linear-gradient(135deg, var(--primary, #2563eb), color-mix(in srgb, var(--primary, #2563eb) 60%, #7c3aed));
+}
+.hub-avatar.is-lg { width: 44px; height: 44px; font-size: 1.1rem; }
+.hub-user-text { display: flex; flex-direction: column; line-height: 1.15; }
+.hub-user-name { font-size: 0.88rem; font-weight: 700; color: var(--text-strong); }
+.hub-user-role { font-size: 0.74rem; color: var(--text-muted, #64748b); }
+.hub-user-chev { color: var(--text-muted, #64748b); }
+@media (max-width: 560px) { .hub-user-text { display: none; } .hub-user { padding-right: 8px; } }
+
+.hub-menu {
+    position: fixed; z-index: 1500; width: 280px; padding: 14px; border-radius: 16px;
+    background: var(--surface, #fff); border: 1px solid var(--border, #dbe3ee);
+    box-shadow: 0 26px 54px -20px rgba(15, 23, 42, 0.5), 0 8px 18px -8px rgba(15, 23, 42, 0.2); transform-origin: top right;
+}
+.hub-menu-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border, #e2e8f0); }
+.hub-menu-name { font-weight: 750; color: var(--text-strong); }
+.hub-menu-email { font-size: 0.8rem; color: var(--text-muted, #64748b); overflow-wrap: anywhere; }
+.hub-menu-role { display: inline-block; margin-top: 4px; padding: 1px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.hub-menu .signout-btn { width: 100%; justify-content: center; }
+@media (prefers-reduced-motion: no-preference) {
+    .hub-menu { animation: hub-menu-in 260ms var(--dx-ease-soft, cubic-bezier(0.34, 1.32, 0.52, 1)); }
+    @keyframes hub-menu-in { from { opacity: 0; transform: translateY(-8px) scale(0.96); } }
+}
+
+/* ---------- Greeting ---------- */
+.hub-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1.5rem 1.5rem 2.5rem; }
+.hub-hello { margin: 0 0 0.3rem; text-align: center; font-size: 2rem; font-weight: 800; color: var(--text-strong); }
+.hub-date { margin: 0; text-align: center; font-size: 0.98rem; font-weight: 600; color: var(--text-body, #334155); }
+.hub-ask { margin: 0.25rem 0 2rem; text-align: center; font-size: 1.02rem; color: var(--text-muted, #64748b); }
+
+/* ---------- Module cards ---------- */
+.hub-grid { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 1.5rem; }
+.hub-card {
+    position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 1.1rem; width: 100%; max-width: 360px; min-height: 300px;
+    padding: 1.75rem 1.75rem 1.5rem; border-radius: 20px; text-align: left;
+}
+/* index.css gives a card's first <div> the lit-chip shadow; here that is the whole top row, so move it to the icon. */
+.lg-module-card.hub-card > div:first-of-type { box-shadow: none; }
+.hub-card-top { display: flex; align-items: flex-start; justify-content: space-between; }
+.hub-icon { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 17px; background: var(--hub-icon-bg); color: var(--hub-icon); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px -6px var(--card-glow, rgba(0, 0, 0, 0.3)); }
+.hub-key {
+    display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 0.8rem; font-weight: 700;
+    color: var(--text-muted, #64748b); background: color-mix(in srgb, var(--surface, #fff) 70%, transparent); border: 1px solid var(--border, #dbe3ee); border-bottom-width: 2px;
+}
+@media (hover: none) { .hub-key { display: none; } }
+
+.hub-card-main { display: flex; flex-direction: column; flex: 1; gap: 0.45rem; }
+.hub-card-title { margin: 0; font-size: 1.45rem; font-weight: 750; letter-spacing: -0.01em; color: var(--text-strong); }
+/* The title is the card's one "open" button; its ::after stretches over the whole card. */
+.hub-card .hub-open { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.hub-card .hub-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: 1; }
+.hub-card .hub-open:focus-visible { outline: none; }
+.hub-card .hub-open:focus-visible::after { outline: 3px solid var(--primary); outline-offset: 3px; }
+.hub-card-sub { margin: 0; font-size: 0.93rem; line-height: 1.5; color: var(--text-muted, #64748b); }
+
+.hub-status {
+    --c: var(--text-muted, #64748b);
+    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; align-self: flex-start; margin-top: 0.35rem; padding: 4px 11px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 700; color: var(--c);
+    background: color-mix(in srgb, var(--c) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 24%, transparent);
+}
+.hub-status.is-todo { --c: var(--stat-amber); }
+.hub-status.is-clear { --c: var(--stat-emerald); }
+.hub-status-detail { font-weight: 600; color: var(--text-muted, #64748b); }
+.hub-status.is-loading { width: 120px; height: 24px; box-shadow: none; background: color-mix(in srgb, var(--text-muted, #64748b) 16%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .hub-status.is-loading { animation: hub-pulse 1.2s ease-in-out infinite; } @keyframes hub-pulse { 50% { opacity: 0.45; } } }
+
+.hub-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.hub-actions { display: flex; flex-wrap: wrap; gap: 6px; position: relative; z-index: 2; }
+.hub-card .hub-chip {
+    display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 5px 11px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 0.8rem; font-weight: 650; line-height: 1.2; box-shadow: none;
+    color: var(--text-body, #334155); background: color-mix(in srgb, var(--surface, #fff) 80%, transparent); border: 1px solid var(--border, #cbd5e1);
+}
+.hub-card .hub-chip:hover { border-color: var(--hub-icon); color: var(--hub-icon); background: color-mix(in srgb, var(--hub-icon) 9%, var(--surface, #fff)); }
+.hub-card .hub-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.hub-go { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 0.92rem; font-weight: 650; color: var(--text-strong); }
+@media (prefers-reduced-motion: no-preference) {
+    .hub-go svg { transition: transform 220ms var(--dx-ease-out, ease-out); }
+    .hub-card:hover .hub-go svg { transform: translateX(4px); }
+    .hub-card .hub-chip { transition: border-color 150ms ease-out, background-color 150ms ease-out, color 150ms ease-out; }
+}
+
+/* Hover is a plain lift, not a tilt. A 3D rotation (or any fractional scale) makes the browser redraw the
+   card's text on a transformed layer, which softens it; a whole-pixel translate keeps every letter and
+   button crisp. The pointer glare and the icon's parallax (separate layers) still follow the mouse. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .dx-tilt.dx-tilt.hub-card:hover,
+    .dx-tilt.dx-tilt.hub-card:active {
+        transform: translateY(-4px);
+        transition: transform 180ms var(--dx-ease-out, ease-out), box-shadow 240ms ease-out, opacity 260ms ease-out;
+    }
+}
+
+/* ---------- Continue where you left off ---------- */
+.hub-recent { width: 100%; max-width: 1100px; margin-top: 2.25rem; }
+.hub-recent-title { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 0 0 12px; font-size: 0.8rem; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted, #64748b); }
+.hub-recent-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.hub-recent .hub-recent-item {
+    display: inline-flex; align-items: center; gap: 9px; margin: 0; padding: 8px 14px; border-radius: 12px; cursor: pointer; font-family: inherit; box-shadow: none;
+    color: var(--text-body, #334155); background: color-mix(in srgb, var(--surface, #fff) 82%, transparent); border: 1px solid var(--border, #dbe3ee);
+}
+.hub-recent .hub-recent-item:hover { border-color: var(--primary); }
+.hub-recent .hub-recent-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.hub-recent-name { font-size: 0.9rem; font-weight: 650; color: var(--text-strong); }
+.hub-recent-tag { padding: 1px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--text-muted, #64748b); background: color-mix(in srgb, var(--text-muted, #64748b) 14%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .hub-recent-item { transition: border-color 150ms ease-out, transform 180ms var(--dx-ease-out, ease-out); } .hub-recent-item:hover { transform: translateY(-1px); } }
+
+/* "Approve claims" for managers and final approvers: the one item that is an action, not a bookmark. */
+.hub-recent .hub-recent-item.is-approve { color: var(--stat-emerald); border-color: color-mix(in srgb, var(--stat-emerald) 38%, transparent); background: color-mix(in srgb, var(--stat-emerald) 9%, var(--surface, #fff)); }
+.hub-recent .hub-recent-item.is-approve:hover { border-color: var(--stat-emerald); }
+.hub-recent-item.is-approve .hub-recent-name { color: var(--text-strong); }
+.hub-recent-count { padding: 1px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; color: #fff; background: var(--stat-amber-solid, #d97706); }
+
+/* The whole card is clickable (see onClick in HubPage's Card). */
+.hub-card { cursor: pointer; }
+.hub-card .hub-chip { cursor: pointer; }

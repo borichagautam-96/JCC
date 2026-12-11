@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Search, Plus, FileSpreadsheet, Pencil, Trash2, TriangleAlert, ChevronLeft, ChevronRight, Building2 } from 'lucide-react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
+import { TableSkeleton } from '../components/PageSkeleton';
+import GlassTabs from '../components/GlassTabs';
+import EmptyState from '../components/EmptyState';
+import Highlight from '../components/Highlight';
+import RowMenu from '../components/RowMenu';
+import { useSortable, SortTh } from '../utils/useSortable';
 
-const INITIAL_FORM_DATA = {
-    vendorName: '',
-    vendorCode: '',
-    address: '',
-    mailId: ''
-};
+const INITIAL_FORM_DATA = { vendorName: '', vendorCode: '', address: '', mailId: '' };
+const PAGE_SIZE = 15;
 
+// The order the list has always been shown in (a short list of the vendors people use most comes first).
 const TEMP_ALLOWED_VENDOR_NAMES = [
     'ALLWYN JUMBO PRINTS AND EXCHANGER PVT LTD',
     'Armoured Vehicles Nigam Limited',
@@ -50,122 +54,46 @@ const TEMP_ALLOWED_VENDOR_NAME_INDEX = TEMP_ALLOWED_VENDOR_NAMES.reduce((map, na
     return map;
 }, new Map());
 
-const compactStyles = `
-    .vendor-compact .vendor-layout-grid {
-        grid-template-columns: minmax(350px, 390px) minmax(0, 1fr);
-        gap: 1.2rem;
-        align-items: start;
-    }
+const nameOf = (v) => v.vendor_name || v.bp_name || '';
 
-    .vendor-compact .vendor-form-card {
-        min-width: 350px;
-        max-width: 390px;
-        width: 100%;
-        overflow-x: hidden;
-    }
+// What the table sorts by (module scope: the hook needs a stable object).
+const SORT = {
+    vendor: (v) => nameOf(v),
+    id: (v) => v.vendor_code,
+    address: (v) => v.address,
+};
 
-    .vendor-compact .vendor-list-card {
-        min-width: 0;
-    }
-
-    .vendor-compact .vendor-table-wrap {
-        min-width: 0;
-        overflow: auto;
-    }
-
-    .vendor-compact .input-group {
-        margin-bottom: 0.8rem;
-    }
-
-    .vendor-compact .input-label {
-        font-size: 0.82rem;
-        margin-bottom: 0.3rem;
-    }
-
-    .vendor-compact .input-field {
-        min-height: 40px;
-        padding: 0.52rem 0.7rem;
-        font-size: 0.92rem;
-    }
-
-    .vendor-compact .btn {
-        padding: 0.52rem 0.9rem;
-        font-size: 0.9rem;
-    }
-
-    .vendor-compact .table th,
-    .vendor-compact .table td {
-        padding: 0.58rem 0.5rem;
-        font-size: 0.82rem;
-        line-height: 1.35;
-        vertical-align: middle;
-    }
-
-    .vendor-compact .table th {
-        min-width: 90px;
-        white-space: normal;
-    }
-
-    .vendor-compact .table td {
-        white-space: nowrap;
-    }
-
-    .vendor-compact .table td:nth-child(2),
-    .vendor-compact .table td:nth-child(4) {
-        min-width: 160px;
-        white-space: normal;
-    }
-
-    .vendor-compact .vendor-meta {
-        display: flex;
-        flex-direction: column;
-        gap: 0.2rem;
-        font-size: 0.78rem;
-        color: var(--text-body);
-        white-space: normal;
-    }
-
-    .vendor-compact .vendor-meta-label {
-        font-weight: 600;
-        color: var(--text-strong);
-        margin-right: 0.35rem;
-    }
-
-    .vendor-compact h3 {
-        font-size: 1.18rem;
-    }
-
-    @media (max-width: 1200px) {
-        .vendor-compact .vendor-layout-grid {
-            grid-template-columns: 1fr;
-        }
-
-        .vendor-compact .vendor-form-card {
-            min-width: 0;
-            max-width: none;
-        }
-    }
-`;
+// Vendor IDs look like the first four letters of the name plus a running number (ALLW003, ARMO001), so
+// the next one is the highest number already used with that prefix, plus one. Only ever a suggestion.
+const suggestVendorId = (name, vendors) => {
+    const prefix = String(name || '').replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase();
+    if (prefix.length < 3) return '';
+    let max = 0;
+    vendors.forEach((v) => {
+        const code = String(v.vendor_code || '').toUpperCase();
+        if (!code.startsWith(prefix)) return;
+        const n = Number.parseInt(code.slice(prefix.length), 10);
+        if (Number.isFinite(n) && n > max) max = n;
+    });
+    return `${prefix}${String(max + 1).padStart(3, '0')}`;
+};
 
 const VendorManagementPage = () => {
     const { getToken } = useAuth();
     const dialog = useDialog();
 
-    const entitySingular = 'Vendor';
-    const entityPlural = 'Vendors';
-    const entitySingularLower = entitySingular.toLowerCase();
-    const entityPluralLower = entityPlural.toLowerCase();
-
     const [vendors, setVendors] = useState([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [query, setQuery] = useState('');
+    const [view, setView] = useState('all'); // all | attention
+    const [page, setPage] = useState(1);
     const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
     const [importing, setImporting] = useState(false);
-    const excelInputRef = useRef(null);
-
+    const [modal, setModal] = useState(null); // null | { mode: 'add' } | { mode: 'edit', vendor }
     const [formData, setFormData] = useState(INITIAL_FORM_DATA);
+    const [formError, setFormError] = useState('');
+    const excelInputRef = useRef(null);
 
     const authHeaders = () => ({
         'Content-Type': 'application/json',
@@ -176,10 +104,7 @@ const VendorManagementPage = () => {
     const parseJsonSafe = async (response) => {
         try {
             const text = await response.text();
-            if (!text) {
-                return null;
-            }
-
+            if (!text) return null;
             try {
                 return JSON.parse(text);
             } catch {
@@ -194,403 +119,434 @@ const VendorManagementPage = () => {
         setLoading(true);
         try {
             const response = await fetch('/api/vendors', {
-                headers: {
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId(),
-                }
+                headers: { 'Authorization': `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() },
             });
-
             if (response.status === 401) {
                 globalThis.location.href = '/login';
                 return;
             }
-
             const data = await parseJsonSafe(response);
-            if (!response.ok) {
-                throw new Error(data?.error || `Failed to fetch ${entityPluralLower} (${response.status})`);
-            }
+            if (!response.ok) throw new Error(data?.error || `Failed to fetch vendors (${response.status})`);
             setVendors(Array.isArray(data) ? data : []);
         } catch (fetchError) {
-            setError(fetchError.message || `Failed to fetch ${entityPluralLower}`);
+            setError(fetchError.message || 'Failed to fetch vendors');
         } finally {
             setLoading(false);
         }
     };
 
-    useEffect(() => {
-        fetchVendors();
-    }, []);
+    useEffect(() => { fetchVendors(); }, []);
 
-    const updateField = (field, value) => {
-        setFormData((prev) => ({ ...prev, [field]: value }));
-    };
+    // ---- the list: default order, then search, then the view ----
+    const ordered = useMemo(() => [...vendors].sort((left, right) => {
+        const leftName = normalizeVendorName(nameOf(left));
+        const rightName = normalizeVendorName(nameOf(right));
+        const leftOrder = TEMP_ALLOWED_VENDOR_NAME_INDEX.get(leftName) ?? Number.MAX_SAFE_INTEGER;
+        const rightOrder = TEMP_ALLOWED_VENDOR_NAME_INDEX.get(rightName) ?? Number.MAX_SAFE_INTEGER;
+        if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+        if (leftName === rightName) return Number(left.id || 0) - Number(right.id || 0);
+        return leftName.localeCompare(rightName);
+    }), [vendors]);
 
-    const filteredVendors = useMemo(() => {
+    // A vendor needs attention when something the form requires is empty.
+    const needsAttention = (v) => !String(v.address || '').trim() || !String(v.vendor_code || '').trim();
+    const attentionCount = useMemo(() => vendors.filter(needsAttention).length, [vendors]);
+
+    const filtered = useMemo(() => {
         const needle = query.trim().toLowerCase();
-        const sortedVendors = [...vendors].sort((left, right) => {
-            const leftName = normalizeVendorName(left.bp_name || left.vendor_name);
-            const rightName = normalizeVendorName(right.bp_name || right.vendor_name);
+        const inView = view === 'attention' ? ordered.filter(needsAttention) : ordered;
+        if (!needle) return inView;
+        return inView.filter((vendor) => [
+            vendor.id, vendor.vendor_name, vendor.vendor_code, vendor.address, vendor.mail_id, vendor.bp_id, vendor.bp_name,
+            vendor.city, vendor.country, vendor.nda_date, vendor.nda_expiry_date, vendor.nda_period_year, vendor.project_name,
+            vendor.signed_hard_copy_depository_location, vendor.signed_hard_copy_depository_location_fp, vendor.item_type, vendor.vendor_path,
+        ].some((field) => String(field || '').toLowerCase().includes(needle)));
+    }, [query, view, ordered]);
 
-            const leftOrder = TEMP_ALLOWED_VENDOR_NAME_INDEX.get(leftName) ?? Number.MAX_SAFE_INTEGER;
-            const rightOrder = TEMP_ALLOWED_VENDOR_NAME_INDEX.get(rightName) ?? Number.MAX_SAFE_INTEGER;
+    const sortable = useSortable(filtered, SORT);
+    const rows = sortable.rows;
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    const current = Math.min(page, pages);
+    const shown = rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
-            if (leftOrder !== rightOrder) {
-                return leftOrder - rightOrder;
-            }
+    useEffect(() => { setPage(1); }, [query, view, sortable.sort]);
 
-            if (leftName === rightName) {
-                return Number(left.id || 0) - Number(right.id || 0);
-            }
-
-            return leftName.localeCompare(rightName);
+    // ---- add / edit ----
+    const openAdd = () => { setFormData(INITIAL_FORM_DATA); setFormError(''); setModal({ mode: 'add' }); };
+    const openEdit = (vendor) => {
+        setFormData({
+            vendorName: nameOf(vendor),
+            vendorCode: vendor.vendor_code || '',
+            address: vendor.address || '',
+            mailId: vendor.mail_id || '',
         });
+        setFormError('');
+        setModal({ mode: 'edit', vendor });
+    };
+    const closeModal = () => { if (!saving) setModal(null); };
+    const updateField = (field, value) => setFormData((prev) => ({ ...prev, [field]: value }));
 
-        if (!needle) return sortedVendors;
-        return sortedVendors.filter((vendor) => {
-            const searchableFields = [
-                vendor.id,
-                vendor.vendor_name,
-                vendor.vendor_code,
-                vendor.address,
-                vendor.mail_id,
-                vendor.bp_id,
-                vendor.bp_name,
-                vendor.city,
-                vendor.country,
-                vendor.nda_date,
-                vendor.nda_expiry_date,
-                vendor.nda_period_year,
-                vendor.project_name,
-                vendor.signed_hard_copy_depository_location,
-                vendor.signed_hard_copy_depository_location_fp,
-                vendor.item_type,
-                vendor.vendor_path,
-            ];
+    const editingId = modal?.mode === 'edit' ? modal.vendor.id : null;
+    const typedName = normalizeVendorName(formData.vendorName);
+    const typedCode = String(formData.vendorCode || '').trim().toLowerCase();
+    const nameClash = typedName ? vendors.find((v) => v.id !== editingId && normalizeVendorName(nameOf(v)) === typedName) : null;
+    const codeClash = typedCode ? vendors.find((v) => v.id !== editingId && String(v.vendor_code || '').trim().toLowerCase() === typedCode) : null;
+    const idSuggestion = modal && !String(formData.vendorCode).trim() ? suggestVendorId(formData.vendorName, vendors) : '';
+    const missingRequired = !formData.vendorName.trim() || !formData.vendorCode.trim() || !formData.address.trim();
+    // The server refuses a repeated code always, and a repeated name when adding; an edit may keep a repeated name.
+    const blocked = !!codeClash || (modal?.mode === 'add' && !!nameClash);
 
-            return searchableFields.some((field) => String(field || '').toLowerCase().includes(needle));
-        });
-    }, [query, vendors]);
-
-    const handleCreateVendor = async (e) => {
+    const handleSave = async (e) => {
         e.preventDefault();
-        setError('');
-        setSuccess('');
+        setFormError('');
+        if (missingRequired || blocked) return;
 
-        const payload = {
-            vendorName: String(formData.vendorName || '').trim(),
-            vendorCode: String(formData.vendorCode || '').trim(),
-            address: String(formData.address || '').trim(),
-            contactNumber: '',
-            mailId: String(formData.mailId || '').trim(),
+        const base = {
+            vendorName: formData.vendorName.trim(),
+            vendorCode: formData.vendorCode.trim(),
+            address: formData.address.trim(),
+            mailId: formData.mailId.trim(),
         };
-
-        if (!payload.vendorName) {
-            setError(`${entitySingular} is required`);
-            return;
-        }
-
-        if (!payload.vendorCode) {
-            setError(`${entitySingular} code is required`);
-            return;
-        }
-
-        if (!payload.address) {
-            setError(`${entitySingular} address is required`);
-            return;
-        }
+        // The server's update rewrites every column it is given, so an edit sends the vendor's other
+        // details back unchanged instead of blanking them.
+        const v = modal.vendor || {};
+        const payload = modal.mode === 'edit'
+            ? {
+                ...base,
+                contactNumber: v.contact_number || '',
+                bpId: v.bp_id || '',
+                bpName: v.bp_name || base.vendorName,
+                city: v.city || '',
+                country: v.country || '',
+                ndaDate: v.nda_date || '',
+                ndaExpiryDate: v.nda_expiry_date || '',
+                ndaPeriodYear: v.nda_period_year || '',
+                projectName: v.project_name || '',
+                signedHardCopyDepositoryLocation: v.signed_hard_copy_depository_location || '',
+                signedHardCopyDepositoryLocationFp: v.signed_hard_copy_depository_location_fp || '',
+                itemType: v.item_type || '',
+                path: v.vendor_path || '',
+            }
+            : { ...base, contactNumber: '' };
 
         setSaving(true);
         try {
-            const response = await fetch('/api/vendors', {
-                method: 'POST',
+            const response = await fetch(modal.mode === 'edit' ? `/api/vendors/${modal.vendor.id}` : '/api/vendors', {
+                method: modal.mode === 'edit' ? 'PUT' : 'POST',
                 headers: authHeaders(),
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
             });
-
             if (response.status === 401) {
                 globalThis.location.href = '/login';
                 return;
             }
-
             const data = await parseJsonSafe(response);
-            if (!response.ok) {
-                throw new Error(data?.error || `Failed to create ${entitySingularLower} (${response.status})`);
-            }
+            if (!response.ok) throw new Error(data?.error || `Failed to save vendor (${response.status})`);
 
-            setSuccess(`${entitySingular} entry added successfully (${data.vendorCode})`);
-            setFormData(INITIAL_FORM_DATA);
+            dialog.toast(modal.mode === 'edit' ? `${base.vendorName} updated.` : `${base.vendorName} added (${base.vendorCode}).`, { variant: 'success' });
+            setModal(null);
             await fetchVendors();
         } catch (saveError) {
-            setError(saveError.message || `Failed to create ${entitySingularLower}`);
+            setFormError(saveError.message || 'Failed to save vendor');
         } finally {
             setSaving(false);
         }
     };
 
     const handleDeleteVendor = async (vendor) => {
-        const vendorDisplayName = vendor.vendor_name || vendor.bp_name || `ID ${vendor.id}`;
-        const confirmed = await dialog.confirm(`Delete ${entitySingularLower} "${vendorDisplayName}"?`);
+        const label = nameOf(vendor) || `ID ${vendor.id}`;
+        const answer = await dialog.ask({
+            tone: 'danger',
+            icon: 'trash',
+            title: 'Delete vendor',
+            message: 'Remove this vendor from the list.',
+            summary: { title: label, subtitle: vendor.address || undefined, meta: vendor.vendor_code },
+            bullets: ['This cannot be undone.'],
+            confirmLabel: 'Delete vendor',
+        });
+        const confirmed = !!answer;
         if (!confirmed) return;
-
         setError('');
-        setSuccess('');
         try {
             const response = await fetch(`/api/vendors/${vendor.id}`, {
                 method: 'DELETE',
-                headers: {
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId(),
-                }
+                headers: { 'Authorization': `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() },
             });
-
             if (response.status === 401) {
                 globalThis.location.href = '/login';
                 return;
             }
-
             const data = await parseJsonSafe(response);
-            if (!response.ok) {
-                throw new Error(data?.error || `Failed to delete ${entitySingularLower} (${response.status})`);
-            }
-
-            setSuccess(`${entitySingular} deleted successfully`);
+            if (!response.ok) throw new Error(data?.error || `Failed to delete vendor (${response.status})`);
+            dialog.toast(`${label} deleted.`, { variant: 'success' });
             await fetchVendors();
         } catch (deleteError) {
-            setError(deleteError.message || `Failed to delete ${entitySingularLower}`);
+            setError(deleteError.message || 'Failed to delete vendor');
         }
     };
 
+    // ---- Excel import ----
+    // The server REPLACES the whole list with the file's rows (it clears the table first), so the person
+    // is told that, with the numbers, before anything is sent.
     const handleImportVendors = async (event) => {
         const file = event.target.files?.[0];
+        const reset = () => { if (excelInputRef.current) excelInputRef.current.value = ''; };
         if (!file) return;
 
+        const answer = await dialog.ask({
+            tone: 'danger',
+            icon: 'warn',
+            title: 'Replace the vendor list?',
+            message: 'An import replaces the whole list. It does not add to it.',
+            summary: { title: file.name, subtitle: `${vendors.length} vendor${vendors.length === 1 ? '' : 's'} listed now`, meta: 'Replaces all' },
+            bullets: [
+                `The ${vendors.length} vendor${vendors.length === 1 ? '' : 's'} listed now are removed.`,
+                'Only the vendors in the file remain.',
+                'This cannot be undone.',
+            ],
+            typeToConfirm: 'REPLACE',
+            confirmLabel: 'Import and replace',
+        });
+        const ok = !!answer;
+        if (!ok) { reset(); return; }
+
         setError('');
-        setSuccess('');
         setImporting(true);
-
         try {
-            const formData = new FormData();
-            formData.append('vendorFile', file);
-
+            const body = new FormData();
+            body.append('vendorFile', file);
             const response = await fetch('/api/vendors/import', {
                 method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${getToken()}`,
-                    'X-Device-ID': getDeviceId(),
-                },
-                body: formData,
+                headers: { 'Authorization': `Bearer ${getToken()}`, 'X-Device-ID': getDeviceId() },
+                body,
             });
-
             if (response.status === 401) {
                 globalThis.location.href = '/login';
                 return;
             }
-
             const data = await parseJsonSafe(response);
-            if (!response.ok) {
-                throw new Error(data?.error || `Failed to import ${entityPluralLower} (${response.status})`);
-            }
+            if (!response.ok) throw new Error(data?.error || `Failed to import vendors (${response.status})`);
 
-            setSuccess(`Import complete: ${data.inserted} added, ${data.skipped} skipped.`);
+            dialog.toast(
+                `Imported ${data.inserted} vendor${data.inserted === 1 ? '' : 's'} from ${data.totalRows ?? data.inserted} row${(data.totalRows ?? data.inserted) === 1 ? '' : 's'}${data.deleted ? ` · replaced ${data.deleted} previous` : ''}${data.skipped ? ` · ${data.skipped} skipped` : ''}.`,
+                { variant: 'success', title: 'Import complete' },
+            );
             await fetchVendors();
         } catch (importError) {
-            setError(importError.message || `Failed to import ${entityPluralLower}`);
+            setError(importError.message || 'Failed to import vendors');
         } finally {
             setImporting(false);
-            if (excelInputRef.current) {
-                excelInputRef.current.value = '';
-            }
+            reset();
         }
     };
 
+    const menuFor = (vendor) => [
+        { key: 'delete', label: 'Delete vendor', icon: <Trash2 size={15} />, tone: 'danger', onClick: () => handleDeleteVendor(vendor) },
+    ];
 
     return (
-        <div className="container vendor-compact" style={{ paddingTop: '1.4rem', paddingBottom: '1.4rem', maxWidth: '1440px' }}>
-            <style>{compactStyles}</style>
+        <div className="container vm-page">
             <div className="fade-in">
-                <div style={{
-                background: 'var(--surface)',
-                color: 'white',
-                padding: '1.15rem 1.5rem',
-                borderRadius: '0.9rem',
-                marginBottom: '1.25rem',
-                border: '1px solid var(--border)',
-                }}>
-                    <h1 style={{ margin: 0, fontSize: '1.6rem', color: 'var(--text-strong)' }}>{entitySingular} Management</h1>
-                    <p style={{ margin: '0.4rem 0 0 0', opacity: 0.9, color: 'var(--text-strong)', fontSize: '0.98rem' }}>Manage core {entitySingularLower} details in one place</p>
-                </div>
-
-                {success && (
-                    <div style={{
-                        padding: '1rem',
-                        background: 'rgba(16, 185, 129, 0.1)',
-                        border: '1px solid #10B981',
-                        borderRadius: '8px',
-                        marginBottom: '1rem',
-                        color: '#047857'
-                    }}>
-                        {success}
+                <header className="vm-hero">
+                    <div>
+                        <h1 className="vm-title">Vendor Management</h1>
+                        <p className="vm-subtitle">Manage core vendor details in one place</p>
                     </div>
-                )}
-
-                {error && (
-                    <div style={{
-                        padding: '1rem',
-                        background: 'rgba(239, 68, 68, 0.1)',
-                        border: '1px solid #EF4444',
-                        borderRadius: '8px',
-                        marginBottom: '1rem',
-                        color: '#B91C1C'
-                    }}>
-                        {error}
+                    <div className="vm-hero-actions">
+                        <input ref={excelInputRef} type="file" accept=".xlsx,.xls" onChange={handleImportVendors} className="vm-file" tabIndex={-1} aria-hidden="true" />
+                        <button
+                            type="button"
+                            className="btn btn-outline"
+                            onClick={() => excelInputRef.current?.click()}
+                            disabled={importing}
+                            title="Upload an .xlsx/.xls with Vendor Name, Vendor ID, Vendor Address and Email ID. It replaces the whole list."
+                        >
+                            <FileSpreadsheet size={16} aria-hidden="true" /> {importing ? 'Importing…' : 'Import Excel'}
+                        </button>
+                        <button type="button" className="btn btn-primary" onClick={openAdd}>
+                            <Plus size={16} aria-hidden="true" /> Add vendor
+                        </button>
                     </div>
-                )}
+                </header>
 
-                <div className="card-grid vendor-layout-grid">
-                    <div className="glass-card vendor-form-card" style={{ background: 'var(--surface)', border: '1px solid var(--border)', alignSelf: 'start', height: '590px', overflowY: 'auto' }}>
-                        <h3 style={{ marginTop: 0, marginBottom: '1rem', color: 'var(--text-strong)' }}>Add {entitySingular} Entry</h3>
-                        <div style={{ marginBottom: '1rem' }}>
-                            <input
-                                ref={excelInputRef}
-                                type="file"
-                                accept=".xlsx,.xls"
-                                onChange={handleImportVendors}
-                                style={{ display: 'none' }}
-                            />
-                            <button
-                                type="button"
-                                className="btn btn-outline"
-                                onClick={() => excelInputRef.current?.click()}
-                                disabled={importing}
-                                style={{ width: '100%' }}
-                            >
-                                {importing ? `Importing ${entityPluralLower}...` : `Upload Excel (${entitySingular} List)`}
-                            </button>
-                            <small style={{ display: 'block', marginTop: '0.5rem', color: 'var(--text-muted)' }}>
-                                Upload .xlsx/.xls with columns like {entitySingular} Name, {entitySingular} ID, {entitySingular} Address and Email ID.
-                            </small>
-                        </div>
-                        <form onSubmit={handleCreateVendor}>
-                            <div className="input-group">
-                                <label className="input-label" htmlFor="vendor-name-input">{entitySingular} *</label>
-                                <input
-                                    id="vendor-name-input"
-                                    type="text"
-                                    className="input-field"
-                                    value={formData.vendorName}
-                                    onChange={(e) => updateField('vendorName', e.target.value)}
-                                    placeholder={`Enter ${entitySingularLower} name`}
-                                    required
-                                />
-                            </div>
+                {error && <div className="vm-alert" role="alert">{error}</div>}
 
-                            <div className="input-group">
-                                <label className="input-label" htmlFor="vendor-code-input">{entitySingular} ID *</label>
-                                <input
-                                    id="vendor-code-input"
-                                    type="text"
-                                    className="input-field"
-                                    value={formData.vendorCode}
-                                    onChange={(e) => updateField('vendorCode', e.target.value)}
-                                    placeholder={`Enter ${entitySingularLower} id`}
-                                    required
-                                />
-                            </div>
-
-                            <div className="input-group">
-                                <label className="input-label" htmlFor="vendor-address-input">{entitySingular} Address *</label>
-                                <input
-                                    id="vendor-address-input"
-                                    type="text"
-                                    className="input-field"
-                                    value={formData.address}
-                                    onChange={(e) => updateField('address', e.target.value)}
-                                    placeholder={`Enter ${entitySingularLower} address`}
-                                    required
-                                />
-                            </div>
-
-                            <div className="input-group">
-                                <label className="input-label" htmlFor="vendor-email-input">Email ID (optional)</label>
-                                <input
-                                    id="vendor-email-input"
-                                    type="email"
-                                    className="input-field"
-                                    value={formData.mailId}
-                                    onChange={(e) => updateField('mailId', e.target.value)}
-                                    placeholder={`${entitySingularLower}@example.com`}
-                                />
-                            </div>
-
-                            <button type="submit" className="btn btn-primary" disabled={saving} style={{ width: '100%' }}>
-                                {saving ? 'Adding...' : `Add ${entitySingular} Entry`}
-                            </button>
-                        </form>
-                    </div>
-
-                    <div className="glass-card vendor-list-card" style={{ background: 'var(--surface)', border: '1px solid var(--border)', height: '590px', display: 'flex', flexDirection: 'column' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', gap: '1rem' }}>
-                            <h3 style={{ margin: 0, color: 'var(--text-strong)' }}>{entitySingular} List</h3>
+                <section className="glass-card vm-card" aria-label="Vendor list">
+                    <div className="vm-toolbar">
+                        <label className="vm-search">
+                            <Search size={16} aria-hidden="true" />
                             <input
                                 type="text"
-                                className="input-field premium-search-field"
-                                style={{ maxWidth: '360px' }}
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
-                                placeholder={`Search by ${entitySingularLower}, id, address or email`}
+                                placeholder="Search by vendor, id, address or email"
+                                aria-label="Search vendors"
                             />
-                        </div>
-
-                        {loading ? (
-                            <div className="text-center py-xl">
-                                <div className="spinner"></div>
-                                <p className="mt-md text-muted">Loading {entityPluralLower}...</p>
-                            </div>
-                        ) : (
-                            <div className="table-container vendor-table-wrap" style={{ flex: 1, minHeight: 0 }}>
-                                <table className="table">
-                                    <thead>
-                                        <tr>
-                                            <th>#</th>
-                                            <th>{entitySingular}</th>
-                                            <th>{entitySingular} ID</th>
-                                            <th>{entitySingular} Address</th>
-                                            <th>Email ID</th>
-                                            <th>Action</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {filteredVendors.length === 0 ? (
-                                            <tr>
-                                                <td colSpan="6" className="text-center" style={{ color: 'var(--text-muted)' }}>
-                                                    No {entityPluralLower} found.
-                                                </td>
-                                            </tr>
-                                        ) : filteredVendors.map((vendor, index) => (
-                                            <tr key={vendor.id}>
-                                                <td style={{ fontWeight: 600 }}>{index + 1}</td>
-                                                <td>{vendor.vendor_name || vendor.bp_name || '-'}</td>
-                                                <td>{vendor.vendor_code || '-'}</td>
-                                                <td>{vendor.address || '-'}</td>
-                                                <td>{vendor.mail_id || '-'}</td>
-                                                <td>
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-sm"
-                                                        style={{ background: '#DC2626', color: 'white', padding: '0.4rem 0.8rem', fontSize: '0.82rem' }}
-                                                        onClick={() => handleDeleteVendor(vendor)}
-                                                    >
-                                                        Delete
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
+                        </label>
+                        <GlassTabs
+                            label="Vendor view"
+                            value={view}
+                            onChange={setView}
+                            tabs={[
+                                { key: 'all', label: 'All', count: vendors.length },
+                                { key: 'attention', label: 'Needs attention', badge: attentionCount > 0 ? { text: String(attentionCount), tone: 'amber' } : null },
+                            ]}
+                        />
+                        <span className="vm-count">{rows.length === vendors.length ? `${vendors.length} vendors` : `${rows.length} of ${vendors.length} vendors`}</span>
                     </div>
-                </div>
+
+                    {loading ? (
+                        <TableSkeleton rows={8} columns={4} />
+                    ) : (
+                        <div className="vm-table-wrap">
+                            <table className="table vm-table">
+                                <thead>
+                                    <tr>
+                                        <SortTh k="vendor" sort={sortable.sort} onSort={sortable.requestSort}>Vendor</SortTh>
+                                        <SortTh k="id" sort={sortable.sort} onSort={sortable.requestSort}>Vendor ID</SortTh>
+                                        <SortTh k="address" sort={sortable.sort} onSort={sortable.requestSort}>Address</SortTh>
+                                        <th className="vm-th-actions">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody key={`${view}-${current}`}>
+                                    {shown.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="4" style={{ padding: 0 }}>
+                                                <EmptyState
+                                                    icon={query || view === 'attention' ? 'search' : 'inbox'}
+                                                    title={view === 'attention' && !query ? 'Every vendor has an address and an ID' : query ? 'No vendors match your search' : 'No vendors yet'}
+                                                    hint={!query && view === 'all' ? 'Add one, or import a list from Excel.' : undefined}
+                                                    compact
+                                                />
+                                            </td>
+                                        </tr>
+                                    ) : shown.map((vendor, index) => (
+                                        <tr key={vendor.id} className="dx-row" style={{ '--i': Math.min(index, 14) }}>
+                                            <td className="vm-vendor">
+                                                <div className="vm-name"><Highlight text={nameOf(vendor) || '—'} query={query} /></div>
+                                                {vendor.mail_id && <div className="vm-sub"><Highlight text={vendor.mail_id} query={query} /></div>}
+                                            </td>
+                                            <td className="vm-code">
+                                                {vendor.vendor_code
+                                                    ? <span className="dx-mono"><Highlight text={vendor.vendor_code} query={query} /></span>
+                                                    : <span className="vm-chip"><TriangleAlert size={12} aria-hidden="true" /> No ID</span>}
+                                            </td>
+                                            <td className="vm-addr">
+                                                {String(vendor.address || '').trim()
+                                                    ? <span className="vm-addr-text" title={vendor.address}><Highlight text={vendor.address} query={query} /></span>
+                                                    : <span className="vm-chip"><TriangleAlert size={12} aria-hidden="true" /> No address</span>}
+                                            </td>
+                                            <td className="vm-actions">
+                                                <div className="vm-actions-row">
+                                                    <button type="button" className="vh-icon vh-icon--edit" onClick={() => openEdit(vendor)} title="Edit vendor" aria-label={`Edit ${nameOf(vendor)}`}>
+                                                        <Pencil size={16} aria-hidden="true" />
+                                                    </button>
+                                                    <RowMenu label={`More actions for ${nameOf(vendor)}`} items={menuFor(vendor)} />
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+
+                    {!loading && rows.length > PAGE_SIZE && (
+                        <nav className="vm-pager" aria-label="Vendor pages">
+                            <span className="vm-pager-info">{(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, rows.length)} of {rows.length}</span>
+                            <button type="button" className="vm-pager-btn" onClick={() => setPage(current - 1)} disabled={current <= 1} aria-label="Previous page"><ChevronLeft size={16} aria-hidden="true" /></button>
+                            <span className="vm-pager-page">Page {current} of {pages}</span>
+                            <button type="button" className="vm-pager-btn" onClick={() => setPage(current + 1)} disabled={current >= pages} aria-label="Next page"><ChevronRight size={16} aria-hidden="true" /></button>
+                        </nav>
+                    )}
+                </section>
+
+                {modal && (
+                    <div className="app-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeModal(); }} onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
+                        <div className="app-modal app-modal-sm vm-modal" role="dialog" aria-modal="true" aria-labelledby="vm-modal-title">
+                            <h2 className="app-modal-title vm-modal-title" id="vm-modal-title">
+                                <span className="vm-modal-icon" aria-hidden="true"><Building2 size={18} /></span>
+                                {modal.mode === 'edit' ? 'Edit vendor' : 'Add vendor'}
+                            </h2>
+
+                            <form onSubmit={handleSave}>
+                                <div className="input-group">
+                                    <label className="input-label" htmlFor="vendor-name-input">Vendor *</label>
+                                    <input
+                                        id="vendor-name-input"
+                                        type="text"
+                                        className="input-field"
+                                        value={formData.vendorName}
+                                        onChange={(e) => updateField('vendorName', e.target.value)}
+                                        placeholder="Enter vendor name"
+                                        autoFocus
+                                        required
+                                    />
+                                    {nameClash && (
+                                        <p className={`vm-warn${modal.mode === 'add' ? ' is-bad' : ''}`}>
+                                            {modal.mode === 'add' ? 'A vendor with this name already exists' : 'Another vendor has this name'}
+                                            {nameClash.vendor_code ? ` (${nameClash.vendor_code})` : ''}.
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div className="input-group">
+                                    <label className="input-label" htmlFor="vendor-code-input">Vendor ID *</label>
+                                    <input
+                                        id="vendor-code-input"
+                                        type="text"
+                                        className={`input-field${codeClash ? ' is-invalid' : ''}`}
+                                        value={formData.vendorCode}
+                                        onChange={(e) => updateField('vendorCode', e.target.value)}
+                                        placeholder="Enter vendor id"
+                                        required
+                                    />
+                                    {idSuggestion && (
+                                        <p className="vm-suggest">
+                                            Suggested: <b className="dx-mono">{idSuggestion}</b>
+                                            <button type="button" className="vm-suggest-btn" onClick={() => updateField('vendorCode', idSuggestion)}>Use it</button>
+                                        </p>
+                                    )}
+                                    {codeClash && <p className="vm-warn is-bad">This ID is already used by {nameOf(codeClash) || 'another vendor'}.</p>}
+                                </div>
+
+                                <div className="input-group">
+                                    <label className="input-label" htmlFor="vendor-address-input">Vendor Address *</label>
+                                    <textarea
+                                        id="vendor-address-input"
+                                        className="input-field"
+                                        rows="2"
+                                        value={formData.address}
+                                        onChange={(e) => updateField('address', e.target.value)}
+                                        placeholder="Enter vendor address"
+                                        required
+                                    />
+                                </div>
+
+                                <div className="input-group">
+                                    <label className="input-label" htmlFor="vendor-email-input">Email ID <span className="vm-opt">(optional)</span></label>
+                                    <input
+                                        id="vendor-email-input"
+                                        type="email"
+                                        className="input-field"
+                                        value={formData.mailId}
+                                        onChange={(e) => updateField('mailId', e.target.value)}
+                                        placeholder="vendor@example.com"
+                                    />
+                                </div>
+
+                                {formError && <div className="vm-alert" role="alert">{formError}</div>}
+
+                                <div className="app-modal-actions">
+                                    <button type="button" className="btn btn-outline" onClick={closeModal} disabled={saving}>Cancel</button>
+                                    <button type="submit" className="btn btn-primary" disabled={saving || missingRequired || blocked}>
+                                        {saving ? 'Saving…' : modal.mode === 'edit' ? 'Save changes' : 'Add vendor'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                )}
             </div>
         </div>
     );

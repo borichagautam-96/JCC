@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { formatDate, formatDateTime } from '../utils/datetime';
+import PageSkeleton, { TableSkeleton } from '../components/PageSkeleton';
+import InvoiceDetailsDialog from '../components/InvoiceDetailsDialog';
 
 const AssignedInvoicesPage = () => {
     const { user, getToken } = useAuth();
@@ -211,10 +213,7 @@ const AssignedInvoicesPage = () => {
     let content;
     if (loading) {
         content = (
-            <div className="text-center py-xl">
-                <div className="spinner"></div>
-                <p className="mt-md text-muted">Loading invoices...</p>
-            </div>
+            <TableSkeleton rows={6} columns={6} />
         );
     } else if (error) {
         content = (
@@ -226,7 +225,7 @@ const AssignedInvoicesPage = () => {
         content = (
             <div className="glass-card overflow-hidden">
                 <div className="table-container">
-                    <table className="table">
+                    <table className="table jcc-rows">
                         <thead>
                             <tr>
                                 <th>PO Number</th>
@@ -309,13 +308,6 @@ const AssignedInvoicesPage = () => {
         );
     }
 
-    let modalHistoryLabel = 'View History';
-    if (selectedInvoice && loadingHistoryId === selectedInvoice.id) {
-        modalHistoryLabel = 'Loading...';
-    } else if (selectedInvoice && invoiceHistories[selectedInvoice.id]) {
-        modalHistoryLabel = 'Hide History';
-    }
-
     return (
         <div className="container page-shell">
             <div className="fade-in">
@@ -332,109 +324,25 @@ const AssignedInvoicesPage = () => {
 
                 {content}
 
-                {selectedInvoice && (
-                    <dialog
-                        open
-                        onCancel={(event) => {
-                            event.preventDefault();
-                            closeDetails();
-                        }}
-                        style={{
-                            position: 'fixed',
-                            inset: 0,
-                            width: '100%',
-                            height: '100%',
-                            maxWidth: '100%',
-                            maxHeight: '100%',
-                            margin: 0,
-                            border: 'none',
-                            background: 'rgba(15, 23, 42, 0.55)',
-                            padding: '1rem',
-                            zIndex: 1000,
-                        }}
-                    >
-                        <div
-                            ref={modalContentRef}
-                            style={{
-                                width: 'min(920px, 96vw)',
-                                maxHeight: '88vh',
-                                overflow: 'auto',
-                                background: 'var(--surface)',
-                                borderRadius: '14px',
-                                border: '1px solid var(--border)',
-                                boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
-                                padding: '1rem',
-                                margin: '0 auto',
-                            }}
-                        >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                                <h3 style={{ margin: 0, color: 'var(--text-strong)' }}>Invoice Details</h3>
-                                <button className="btn btn-sm btn-outline" onClick={closeDetails}>Close</button>
-                            </div>
-
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
-                                <div><strong>Date:</strong> {formatDate(selectedInvoice.invoice_date)}</div>
-                                <div><strong>Vendor:</strong> {selectedInvoice.vendor_name || '-'}</div>
-                                <div><strong>Invoice No:</strong> {selectedInvoice.invoice_number || '-'}</div>
-                                <div><strong>PO Number:</strong> {selectedInvoice.po_number || '-'}</div>
-                                <div><strong>Amount:</strong> ₹{Number.parseFloat(selectedInvoice.amount || 0).toLocaleString()}</div>
-                                <div><strong>Assigned By:</strong> {selectedInvoice.assigned_by_name || selectedInvoice.uploader_name || '-'}</div>
-                                <div><strong>Assigned To:</strong> {selectedInvoice.assigned_to_name || selectedInvoice.assigned_to || '-'}</div>
-                                <div><strong>Assigned At:</strong> {formatDateTime(selectedInvoice.assigned_at || selectedInvoice.created_at)}</div>
-                                <div><strong>Accepted At:</strong> {formatDateTime(selectedInvoice.accepted_at)}</div>
-                                <div><strong>Submitted At:</strong> {formatDateTime(selectedInvoice.voucher_submitted_at)}</div>
-                                <div><strong>Completed At:</strong> {formatDateTime(selectedInvoice.completed_at)}</div>
-                                <div><strong>Status:</strong> {String(selectedInvoice.status || '').replace('_', ' ') || '-'}</div>
-                            </div>
-
-                            <div style={{ marginBottom: '0.75rem' }}>
-                                <button
-                                    onClick={() => handleToggleHistory(selectedInvoice.id)}
-                                    className="btn btn-sm"
-                                    style={{ background: '#334155', color: 'white' }}
-                                    disabled={loadingHistoryId === selectedInvoice.id}
-                                >
-                                    {modalHistoryLabel}
-                                </button>
-                            </div>
-
-                            {invoiceHistories[selectedInvoice.id] && (
-                                <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '0.85rem' }}>
-                                    <div style={{ marginBottom: '0.65rem', fontWeight: 600, color: 'var(--text-strong)' }}>
-                                        Assignment Lifecycle
-                                    </div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
-                                        <div><strong>Assigned By:</strong> {invoiceHistories[selectedInvoice.id].lifecycle.assignedBy || '-'}</div>
-                                        <div><strong>Assigned To:</strong> {invoiceHistories[selectedInvoice.id].lifecycle.assignedTo || '-'}</div>
-                                        <div><strong>Assigned At:</strong> {formatDateTime(invoiceHistories[selectedInvoice.id].lifecycle.assignedAt)}</div>
-                                        <div><strong>Accepted By:</strong> {invoiceHistories[selectedInvoice.id].lifecycle.acceptedBy || '-'}</div>
-                                        <div><strong>Accepted At:</strong> {formatDateTime(invoiceHistories[selectedInvoice.id].lifecycle.acceptedAt)}</div>
-                                        <div><strong>Submitted At:</strong> {formatDateTime(invoiceHistories[selectedInvoice.id].lifecycle.voucherSubmittedAt)}</div>
-                                        <div><strong>Completed At:</strong> {formatDateTime(invoiceHistories[selectedInvoice.id].lifecycle.completedAt)}</div>
-                                    </div>
-
-                                    {invoiceHistories[selectedInvoice.id].history.length === 0 ? (
-                                        <div className="text-muted">No history events available.</div>
-                                    ) : (
-                                        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
-                                            {invoiceHistories[selectedInvoice.id].history.map((event) => (
-                                                <div key={event.id} style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.5rem' }}>
-                                                    <span style={{ minWidth: '185px', color: 'var(--text-muted)' }}>{formatDateTime(event.action_at)}</span>
-                                                    <span style={{ fontWeight: 600, color: 'var(--text-strong)', textTransform: 'capitalize' }}>{event.action_type.replace('_', ' ')}</span>
-                                                    <span style={{ color: 'var(--text-body)' }}>
-                                                        by {event.action_by_name || '-'}
-                                                        {event.assigned_to_name ? ` | assigned to ${event.assigned_to_name}` : ''}
-                                                        {event.notes ? ` | ${event.notes}` : ''}
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    </dialog>
-                )}
+                {selectedInvoice && (() => {
+                    // Show the live row, so accepting here updates the popup too.
+                    const live = assignedInvoices.find((i) => i.id === selectedInvoice.id) || selectedInvoice;
+                    const voucherDone = live.status === 'voucher_created';
+                    const mine = isAssignedToCurrentUser(live);
+                    return (
+                        <InvoiceDetailsDialog
+                            invoice={live}
+                            history={invoiceHistories[live.id]}
+                            historyLoading={loadingHistoryId === live.id}
+                            onLoadHistory={loadInvoiceHistory}
+                            onClose={closeDetails}
+                            canAccept={mine && !live.accepted_at && !voucherDone}
+                            onAccept={async () => { await handleAcceptInvoice(live.id); await loadInvoiceHistory(live.id); }}
+                            canCreateVoucher={mine && !voucherDone}
+                            onCreateVoucher={() => handleCreateVoucher(live)}
+                        />
+                    );
+                })()}
             </div>
         </div>
     );

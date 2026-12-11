@@ -1,0 +1,885 @@
+/* ============================================================================
+   Depth + glass system — Hub and Logistics pilot
+   ----------------------------------------------------------------------------
+   Everything here is scoped to `.dx-page` (the Logistics <main>, and the Hub root) or
+   to `dx-*` utility classes, so no other screen changes. Loaded AFTER index.css so
+   same-specificity rules here win, and it uses one extra class of specificity where it
+   has to beat an existing `!important` rule.
+
+   House rules (from the design brief):
+   - Colours, radii, shadows, blurs and easings are tokens. Dark mode is a variable
+     re-declaration in ONE block, not a second sheet of overrides.
+   - Animate transform / opacity / box-shadow (and stroke-dashoffset on icons) only.
+   - All motion lives under prefers-reduced-motion: no-preference; the reduced version is
+     a calm static state. Pointer-driven effects also need a fine pointer.
+   - NEVER scale/rotate/perspective anything that carries body text — buttons, tabs,
+     sidebar items. Rasterised transforms blur text. Buttons move in WHOLE pixels only.
+     3D is for containers (cards, tiles, dialogs) where a little softness is acceptable.
+   ============================================================================ */
+
+/* ---------- 1. Tokens ---------- */
+:root {
+    /* Easings. JS (utils/depthFx.js) replaces the two spring tokens with real damped-spring
+       linear() curves where supported; these cubic-beziers are the fallback. */
+    --dx-ease-soft: cubic-bezier(0.34, 1.32, 0.52, 1);
+    --dx-ease-snappy: cubic-bezier(0.3, 1.5, 0.5, 1);
+    --dx-ease-out: cubic-bezier(0.2, 0.8, 0.3, 1);
+    --dx-dur-soft: 560ms;
+    --dx-dur-snappy: 200ms;
+
+    /* Radii: 6 / 12 / 16 / 20 */
+    --dx-r-sm: 6px;
+    --dx-r-md: 12px;
+    --dx-r-lg: 16px;
+    --dx-r-xl: 20px;
+
+    --dx-amber: #F2B632;
+    --dx-focus: #1F57D6;
+    /* The page colour the app shell already used (bg-slate-50 / surface-2). The shell's own
+       background is made transparent so the aurora can sit behind the content; this keeps
+       the base colour identical to what it was. */
+    --dx-canvas: #f8fafc;
+    /* Red TEXT that clears 4.5:1 even on the light end of a neutral button. */
+    --dx-danger-text: #C62828;
+
+    /* Glass */
+    --dx-glass-fill: rgba(255, 255, 255, 0.56);
+    --dx-glass-fill-strong: rgba(255, 255, 255, 0.82);
+    --dx-glass-line: rgba(255, 255, 255, 0.72);
+    --dx-glass-blur: blur(18px) saturate(165%);
+    --dx-glass-blur-strong: blur(28px) saturate(180%);
+    --dx-lit: rgba(255, 255, 255, 0.85);
+    --dx-dark-edge: rgba(15, 23, 42, 0.03);
+    --dx-glow: rgba(37, 99, 235, 0.22);
+    --dx-contact: rgba(15, 23, 42, 0.06);
+    /* Four layers: lit top edge, faint dark bottom edge, soft coloured glow, contact. */
+    --dx-shadow-glass:
+        inset 0 1px 0 var(--dx-lit),
+        inset 0 -1px 0 var(--dx-dark-edge),
+        0 10px 30px -12px var(--dx-glow),
+        0 2px 6px -2px var(--dx-contact);
+    --dx-shadow-lift:
+        inset 0 1px 0 var(--dx-lit),
+        inset 0 -1px 0 var(--dx-dark-edge),
+        0 22px 44px -16px var(--dx-glow),
+        0 8px 14px -6px rgba(15, 23, 42, 0.16);
+
+    /* Backdrop */
+    --dx-aurora-a: rgba(59, 130, 246, 0.38);
+    --dx-aurora-b: rgba(245, 182, 50, 0.30);
+    --dx-aurora-c: rgba(20, 184, 166, 0.26);
+    --dx-grid: rgba(23, 76, 134, 0.07);
+    --dx-grid-lit: rgba(23, 76, 134, 0.34);
+
+    /* Tilt cards */
+    --dx-glare: rgba(255, 255, 255, 0.8);
+
+    /* Raised buttons — neutral */
+    --dx-neutral-top: #ffffff;
+    --dx-neutral-bot: #eef2f8;
+    --dx-neutral-line: rgba(19, 28, 43, 0.2);
+    --dx-neutral-hi: rgba(255, 255, 255, 0.95);
+    --dx-neutral-edge: rgba(15, 23, 42, 0.14);
+    /* Raised buttons — filled (primary / success) */
+    --dx-fill-hi: rgba(255, 255, 255, 0.38);
+    --dx-fill-edge: rgba(8, 20, 55, 0.38);
+    --dx-btn-contact: rgba(15, 23, 42, 0.22);
+    --dx-primary-top: #2F6BEA;
+    --dx-primary-bot: #1F57D6;
+    --dx-primary-line: #173FA3;
+    --dx-primary-glow: rgba(37, 99, 235, 0.55);
+    --dx-ok-top: #15823A;
+    --dx-ok-bot: #126F33;
+    --dx-ok-line: #0E5727;
+    --dx-ok-glow: rgba(21, 128, 61, 0.55);
+    --dx-danger-top: #D12A2A;
+    --dx-danger-bot: #B71C1C;
+    --dx-danger-line: #8E1414;
+    --dx-danger-glow: rgba(220, 38, 38, 0.5);
+    --dx-slate-top: #4B5A70;
+    --dx-slate-bot: #334155;
+    --dx-slate-line: #1E293B;
+    --dx-slate-glow: rgba(15, 23, 42, 0.4);
+    /* Warning is amber, which cannot carry white text — it takes dark text instead. */
+    --dx-warn-top: #F7BE45;
+    --dx-warn-bot: #E39A0B;
+    --dx-warn-line: #A86B00;
+    --dx-warn-glow: rgba(227, 154, 11, 0.5);
+    --dx-warn-text: #2a1700;
+    /* Table header band */
+    --dx-th-top: rgba(255, 255, 255, 0.8);
+    --dx-th-bot: rgba(222, 232, 246, 0.7);
+    --dx-input-inset: inset 0 2px 4px rgba(19, 28, 43, 0.08);
+
+    /* Dialogs + skeletons */
+    --dx-sheen: rgba(37, 99, 235, 0.10);
+    --dx-skel-a: rgba(15, 23, 42, 0.07);
+    --dx-skel-b: rgba(255, 255, 255, 0.65);
+}
+
+:root[data-theme='dark'] {
+    --dx-focus: #FBBF24;
+    --dx-canvas: #1f2937;
+    --dx-danger-text: #FCA5A5;
+
+    --dx-glass-fill: rgba(30, 41, 59, 0.58);
+    --dx-glass-fill-strong: rgba(30, 41, 59, 0.82);
+    --dx-glass-line: rgba(148, 163, 184, 0.22);
+    --dx-lit: rgba(255, 255, 255, 0.08);
+    --dx-dark-edge: rgba(0, 0, 0, 0.35);
+    --dx-glow: rgba(99, 102, 241, 0.30);
+    --dx-contact: rgba(0, 0, 0, 0.45);
+
+    /* Dark backdrop: dim ember orange, white grid lines, an orange-lit grid. */
+    --dx-aurora-a: rgba(255, 106, 0, 0.20);
+    --dx-aurora-b: rgba(255, 140, 50, 0.13);
+    --dx-aurora-c: rgba(190, 70, 20, 0.16);
+    --dx-grid: rgba(255, 255, 255, 0.055);
+    --dx-grid-lit: rgba(255, 122, 26, 0.45);
+
+    --dx-glare: rgba(165, 180, 252, 0.22);
+
+    --dx-neutral-top: #2b3a52;
+    --dx-neutral-bot: #1e293b;
+    --dx-neutral-line: rgba(148, 163, 184, 0.35);
+    --dx-neutral-hi: rgba(255, 255, 255, 0.10);
+    --dx-neutral-edge: rgba(0, 0, 0, 0.5);
+    --dx-fill-hi: rgba(255, 255, 255, 0.22);
+    --dx-fill-edge: rgba(0, 0, 0, 0.5);
+    --dx-btn-contact: rgba(0, 0, 0, 0.5);
+    --dx-primary-top: #5A53E8;
+    --dx-primary-bot: #4338CA;
+    --dx-primary-line: #312E81;
+    --dx-primary-glow: rgba(99, 102, 241, 0.6);
+    --dx-ok-top: #17803D;
+    --dx-ok-bot: #136B33;
+    --dx-ok-line: #0E5127;
+    --dx-ok-glow: rgba(34, 197, 94, 0.45);
+    --dx-danger-top: #C92D2D;
+    --dx-danger-bot: #A61B1B;
+    --dx-danger-line: #7F1414;
+    --dx-danger-glow: rgba(239, 68, 68, 0.45);
+    --dx-slate-top: #4B5A70;
+    --dx-slate-bot: #334155;
+    --dx-slate-line: #0F172A;
+    --dx-slate-glow: rgba(0, 0, 0, 0.5);
+    --dx-warn-glow: rgba(255, 170, 40, 0.4);
+    --dx-th-top: rgba(255, 255, 255, 0.09);
+    --dx-th-bot: rgba(255, 255, 255, 0.03);
+    --dx-input-inset: inset 0 2px 5px rgba(0, 0, 0, 0.45);
+
+    --dx-sheen: rgba(165, 180, 252, 0.14);
+    --dx-skel-a: rgba(148, 163, 184, 0.14);
+    --dx-skel-b: rgba(148, 163, 184, 0.22);
+}
+
+/* ---------- 2. Page stage ---------- */
+/* `.dx-page` marks a page that carries the backdrop and the raised/glass treatments. It does
+   NOT create a stacking context: the page's own modals, drawers and previews (many of them
+   `position: fixed` with their own z-index) must keep competing with the sidebar and header
+   exactly as they always did. Instead the aurora sits at z-index -1 in the ROOT context, which
+   is only visible because the shell's background is made transparent below. */
+.dx-page { position: relative; }
+
+/* The Hub has no sidebar or modals to protect, and paints its own background, so it keeps
+   a context of its own and the backdrop layers sit inside it. */
+.dx-stage { isolation: isolate; }
+
+/* App shell: let the aurora show through, with the same base colour underneath. */
+:root .app-global-layout.dx-shell {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+:root:has(.dx-shell) body { background: var(--dx-canvas); }
+
+.dx-backdrop { display: contents; }
+.dx-aurora,
+.dx-grid {
+    position: fixed;
+    pointer-events: none;
+    z-index: -1;
+}
+.dx-aurora { inset: 0; overflow: hidden; }
+.dx-aurora i {
+    position: absolute;
+    width: 70vmax;
+    height: 70vmax;
+    border-radius: 50%;
+    will-change: transform;
+}
+.dx-aurora i:nth-child(1) { left: -18vmax; top: -26vmax; background: radial-gradient(closest-side, var(--dx-aurora-a), transparent); }
+.dx-aurora i:nth-child(2) { right: -24vmax; top: 6vh; background: radial-gradient(closest-side, var(--dx-aurora-b), transparent); }
+.dx-aurora i:nth-child(3) { left: 14vw; bottom: -38vmax; background: radial-gradient(closest-side, var(--dx-aurora-c), transparent); }
+
+.dx-grid {
+    inset: 0;
+    background-image:
+        linear-gradient(var(--dx-grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--dx-grid) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 42%, #000 25%, transparent 100%);
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 42%, #000 25%, transparent 100%);
+}
+/* The same grid again, brighter, visible only inside a 230px soft circle at the pointer. */
+.dx-grid--lit {
+    background-image:
+        linear-gradient(var(--dx-grid-lit) 1px, transparent 1px),
+        linear-gradient(90deg, var(--dx-grid-lit) 1px, transparent 1px);
+    -webkit-mask-image: radial-gradient(circle 115px at var(--sx, -999px) var(--sy, -999px), #000 0%, transparent 100%);
+    mask-image: radial-gradient(circle 115px at var(--sx, -999px) var(--sy, -999px), #000 0%, transparent 100%);
+    opacity: 0;
+}
+.dx-backdrop[data-on='1'] .dx-grid--lit { opacity: 1; }
+/* No pointer to follow (touch) or no motion wanted: the quiet grid and static glass remain. */
+@media (hover: none), (prefers-reduced-motion: reduce) {
+    .dx-grid--lit { display: none; }
+}
+
+.dx-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Self-hosted type: condensed display face for titles, mono for IDs and figures. */
+.dx-page .page-title,
+.dx-page .page-header h1 {
+    font-family: 'IBM Plex Sans Condensed', 'Inter', 'Segoe UI', sans-serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-size: 1.7rem;
+}
+/* The amber rule above every page title. */
+.dx-page .page-title::before,
+.dx-page .page-header h1:not(.page-title)::before {
+    content: '';
+    display: block;
+    width: 28px;
+    height: 3px;
+    margin-bottom: 8px;
+    border-radius: 2px;
+    background: var(--dx-amber);
+}
+.dx-mono {
+    font-family: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 3. Glass surfaces (first level only gets backdrop-filter) ---------- */
+.dx-page .page-header,
+.dx-page .glass-card {
+    background: var(--dx-glass-fill-strong);
+    border: 1px solid var(--dx-glass-line);
+    border-radius: var(--dx-r-lg);
+    box-shadow: var(--dx-shadow-glass);
+}
+/* No backdrop-filter on purpose. These panels are 82% opaque over a smooth gradient, so a
+   blur would change nothing you could see — but it would force the browser to re-blur every
+   panel on every frame of the drifting aurora, and it would turn each panel into the
+   containing block for any fixed modal rendered inside it. The glass look comes from the
+   fill, the lit edge and the layered shadow. (The Hub tiles and header still use the older
+   .lg-mat blur — a handful of small surfaces.) */
+/* These hold tables and forms: no lift, just a deeper shadow. */
+.dx-page .glass-card:hover {
+    transform: none;
+    border-color: var(--dx-glass-line);
+    box-shadow: var(--dx-shadow-lift);
+}
+
+/* ---------- 4. Tilt cards (hub tiles, KPI tiles) ---------- */
+.dx-tilt > .dx-glare {
+    position: absolute !important;
+    inset: 0;
+    z-index: 1 !important;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(260px circle at var(--gx, 50%) var(--gy, 50%), var(--dx-glare), transparent 66%);
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .dx-tilt {
+        --tilt-x: 0deg;
+        --tilt-y: 0deg;
+        --lift: 0px;
+        --s: 1;
+        /* Rest: spring back. */
+        transition:
+            transform var(--dx-dur-soft) var(--dx-ease-soft),
+            box-shadow 240ms ease-out,
+            opacity 260ms ease-out;
+    }
+    /* One class of extra specificity beats the older .lg-module-card / .metric-card
+       :hover and :active transforms, which would otherwise win the cascade. */
+    .dx-tilt.dx-tilt:hover,
+    .dx-tilt.dx-tilt:active {
+        --lift: -7px;
+        --s: 1.02;
+        transform: perspective(750px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y)) translateY(var(--lift)) scale(var(--s));
+        /* Tracking the pointer: short linear, so it follows without lagging. */
+        transition:
+            transform 90ms linear,
+            box-shadow 240ms ease-out,
+            opacity 260ms ease-out;
+    }
+    .dx-tilt:hover > .dx-glare { opacity: 1; transition: opacity 240ms ease-out; }
+    .dx-tilt > .dx-glare { transition: opacity 240ms ease-out; }
+    /* Parallax only on non-text chips (icons), never on copy. */
+    .dx-tilt > .dx-parallax {
+        transform: translate3d(calc(var(--px, 0) * -5px), calc(var(--py, 0) * -5px), 0);
+        transition: transform 90ms linear;
+    }
+}
+
+/* ---------- 5. Rise-in (KPI cards, staggered by --i) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-rise {
+        /* `backwards`, not `both`: holding the end state would pin a transform on the
+           element and fight the tilt that takes over once it has landed. */
+        animation: dx-rise 460ms var(--dx-ease-out) backwards;
+        animation-delay: calc(var(--i, 0) * 65ms);
+    }
+    @keyframes dx-rise {
+        from { opacity: 0; transform: translateY(16px) scale(0.98); }
+        to { opacity: 1; transform: none; }
+    }
+
+    .dx-page .page-shell { animation: dx-page-in 360ms var(--dx-ease-out) backwards; }
+    @keyframes dx-page-in {
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: none; }
+    }
+
+    /* Aurora drift: slow, transform only, alternating. */
+    .dx-aurora i:nth-child(1) { animation: dx-drift-a 46s ease-in-out infinite alternate; }
+    .dx-aurora i:nth-child(2) { animation: dx-drift-b 58s ease-in-out infinite alternate; }
+    .dx-aurora i:nth-child(3) { animation: dx-drift-c 38s ease-in-out infinite alternate; }
+    @keyframes dx-drift-a { to { transform: translate3d(8vw, 6vh, 0) scale(1.08); } }
+    @keyframes dx-drift-b { to { transform: translate3d(-9vw, 8vh, 0) scale(0.94); } }
+    @keyframes dx-drift-c { to { transform: translate3d(6vw, -7vh, 0) scale(1.1); } }
+    /* Parallax: the individual `translate` property composes with the blobs' own transform
+       animation instead of fighting it. The grid moves less than the blobs. */
+    .dx-aurora { translate: calc(var(--bx, 0) * -18px) calc(var(--by, 0) * -12px); transition: translate 600ms var(--dx-ease-out); }
+    .dx-grid { translate: calc(var(--bx, 0) * -7px) calc(var(--by, 0) * -5px); transition: translate 600ms var(--dx-ease-out); }
+    .dx-grid--lit { transition: translate 600ms var(--dx-ease-out), opacity 500ms ease-out; }
+}
+
+/* ---------- 6. Hub: arrival, and the way out ---------- */
+/* Arriving (from sign-in): the page's content rises 14px as it fades in. The fade is on the
+   root and the rise on an inner wrapper, because a transform on the root would turn the fixed
+   backdrop inside it into a root-relative layer for the length of the animation. */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-hub-in { animation: dx-hub-fade 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+    .dx-hub-in .dx-hub-content { animation: dx-hub-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards; transform-origin: 50% 100%; }
+    @keyframes dx-hub-fade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes dx-hub-rise { from { transform: translateY(14px); } to { transform: none; } }
+
+    /* Leaving (a card was chosen) — no colour flood, no scaling. Two beats:
+       1. the chosen tile lifts and its glow tightens into a ring; the others settle away.
+       2. the whole hub dissolves, a little after the first beat has begun.
+       The destination screen fades in by itself (.dx-shell, below). */
+    .lg-module-card.dx-tilt.dx-tilt.dx-chosen {
+        transform: translateY(-6px);
+        transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease-out;
+        box-shadow:
+            0 0 0 2px color-mix(in srgb, var(--card-glow, #6366f1) 75%, transparent),
+            0 30px 64px -22px var(--card-glow, rgba(15, 23, 42, 0.4)),
+            inset 0 1px 0 var(--lg-inner-top) !important;
+    }
+    .lg-module-card.dx-tilt.dx-tilt.dx-recede {
+        opacity: 0;
+        transform: translateY(10px);
+        transition: opacity 260ms ease-out, transform 260ms ease-out;
+    }
+    .dx-hub-leaving .dx-hub-content {
+        opacity: 0;
+        transition: opacity 300ms cubic-bezier(0.33, 0, 0.2, 1) 220ms;
+        pointer-events: none;
+    }
+}
+
+/* The shell (sidebar + page) fades in when you arrive from the hub. Opacity only: a transform
+   on this element would break the sidebar's position: fixed for the length of the animation. */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-shell { animation: dx-shell-in 420ms ease-out backwards; }
+    @keyframes dx-shell-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* ---------- 7. Raised "sharp + depth" buttons ---------- */
+/* Same four layers on every button: lit top edge, crisp dark bottom edge (what reads as
+   sharp), contact shadow, coloured glow. Whole-pixel movement only. */
+.dx-page .btn {
+    --dx-btn-hi: var(--dx-neutral-hi);
+    --dx-btn-edge: var(--dx-neutral-edge);
+    --dx-btn-glow: transparent;
+    min-height: 36px;
+    padding: 0 1rem;
+    justify-content: center;
+    vertical-align: middle;
+    border: 1px solid var(--dx-neutral-line);
+    border-radius: 10px;
+    background: linear-gradient(180deg, var(--dx-neutral-top), var(--dx-neutral-bot));
+    color: var(--text-strong);
+    box-shadow:
+        inset 0 1px 0 var(--dx-btn-hi),
+        inset 0 -1px 0 var(--dx-btn-edge),
+        0 1px 2px var(--dx-btn-contact),
+        0 10px 18px -10px var(--dx-btn-glow);
+    transform: none;
+    text-decoration: none;
+    line-height: 1.2;
+}
+.dx-page .btn-sm {
+    min-height: 28px;
+    padding: 0 0.7rem;
+    border-radius: 8px;
+}
+.dx-page .btn-primary,
+.dx-page .btn-primary:hover {
+    --dx-btn-hi: var(--dx-fill-hi);
+    --dx-btn-edge: var(--dx-fill-edge);
+    --dx-btn-glow: var(--dx-primary-glow);
+    border-color: var(--dx-primary-line);
+    background: linear-gradient(180deg, var(--dx-primary-top), var(--dx-primary-bot));
+    color: #ffffff;
+}
+/* The older .btn-outline fills solid blue on hover; here it stays a neutral raised key. */
+.dx-page .btn-outline,
+.dx-page .btn-outline:hover {
+    color: var(--text-strong);
+    border-width: 1px;
+    border-color: var(--dx-neutral-line);
+    background: linear-gradient(180deg, var(--dx-neutral-top), var(--dx-neutral-bot));
+}
+/* The semantic variants JCC and Printing use. The older rules give each a flat colour and
+   a different hover; here they share the same raised recipe, in their own colour. */
+.dx-page .btn-success,
+.dx-page .btn-success:hover {
+    --dx-btn-hi: var(--dx-fill-hi);
+    --dx-btn-edge: var(--dx-fill-edge);
+    --dx-btn-glow: var(--dx-ok-glow);
+    border-color: var(--dx-ok-line);
+    background: linear-gradient(180deg, var(--dx-ok-top), var(--dx-ok-bot));
+    color: #ffffff;
+}
+.dx-page .btn-danger,
+.dx-page .btn-danger:hover {
+    --dx-btn-hi: var(--dx-fill-hi);
+    --dx-btn-edge: var(--dx-fill-edge);
+    --dx-btn-glow: var(--dx-danger-glow);
+    border-color: var(--dx-danger-line);
+    background: linear-gradient(180deg, var(--dx-danger-top), var(--dx-danger-bot));
+    color: #ffffff;
+}
+.dx-page .btn-warning,
+.dx-page .btn-warning:hover {
+    --dx-btn-hi: rgba(255, 255, 255, 0.5);
+    --dx-btn-edge: rgba(90, 50, 0, 0.45);
+    --dx-btn-glow: var(--dx-warn-glow);
+    border-color: var(--dx-warn-line);
+    background: linear-gradient(180deg, var(--dx-warn-top), var(--dx-warn-bot));
+    color: var(--dx-warn-text);
+}
+.dx-page .btn-secondary,
+.dx-page .btn-secondary:hover,
+.dx-page .btn-dark,
+.dx-page .btn-dark:hover {
+    --dx-btn-hi: var(--dx-fill-hi);
+    --dx-btn-edge: var(--dx-fill-edge);
+    --dx-btn-glow: var(--dx-slate-glow);
+    border-color: var(--dx-slate-line);
+    background: linear-gradient(180deg, var(--dx-slate-top), var(--dx-slate-bot));
+    color: #ffffff;
+}
+.dx-page .btn:focus-visible {
+    outline: 3px solid var(--dx-focus);
+    outline-offset: 2px;
+}
+.dx-page .btn:disabled,
+.dx-page .btn[disabled] {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none !important;
+    box-shadow: inset 0 1px 0 var(--dx-btn-hi), inset 0 -1px 0 var(--dx-btn-edge);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .dx-page .btn {
+        /* Ends exactly on a whole pixel (the curve lands on 1), or text goes soft. */
+        transition:
+            transform 140ms cubic-bezier(0.2, 0.8, 0.3, 1),
+            box-shadow 200ms ease-out,
+            background-color 160ms ease-out,
+            border-color 160ms ease-out;
+    }
+}
+.dx-page .btn:hover:not(:disabled) {
+    box-shadow:
+        inset 0 1px 0 var(--dx-btn-hi),
+        inset 0 -1px 0 var(--dx-btn-edge),
+        0 1px 2px var(--dx-btn-contact),
+        0 14px 22px -10px var(--dx-btn-glow);
+}
+/* The 2px lift is movement, so it only happens when motion is welcome. */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-page .btn:hover:not(:disabled) { transform: translateY(-2px); }
+}
+.dx-page .btn:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.34);
+}
+
+/* ---------- 8. Icon animations (labels never move) ---------- */
+.dx-ico {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    overflow: visible;
+}
+.dx-ico * { transform-box: fill-box; transform-origin: center; }
+.dx-i-spin, .dx-i-plus { transform-box: view-box; transform-origin: 12px 12px; }
+
+.dx-fx { position: relative; overflow: hidden; }
+/* 3px progress line along the bottom edge: Export and Save. */
+.dx-fx-download::after,
+.dx-fx-save::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.85);
+    transform: scaleX(0);
+    transform-origin: left center;
+}
+/* Self-drawing tick: hidden until the button is in its .is-fx state. */
+.dx-i-tick { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+
+/* Success state (Export / Save): green for ~2s. */
+.dx-page .btn.dx-fx-download.is-fx,
+.dx-page .btn.dx-fx-save.is-fx {
+    --dx-btn-hi: var(--dx-fill-hi);
+    --dx-btn-edge: var(--dx-fill-edge);
+    --dx-btn-glow: var(--dx-ok-glow);
+    border-color: var(--dx-ok-line);
+    background: linear-gradient(180deg, var(--dx-ok-top), var(--dx-ok-bot));
+    color: #ffffff;
+}
+/* Reduced motion: the finished state, shown at once and held — progress full, tick drawn. */
+.dx-fx-download.is-fx::after,
+.dx-fx-save.is-fx::after { transform: scaleX(1); }
+.dx-fx.is-fx .dx-i-main { opacity: 0; }
+.dx-fx.is-fx .dx-i-tick { opacity: 1; stroke-dashoffset: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+    /* Download: arrow bobs on hover; on click it drops into the tray, the line sweeps,
+       the symbol gives way to a tick that draws itself. */
+    .dx-fx:hover .dx-i-arrow { animation: dx-bob 700ms ease-in-out infinite; }
+    @keyframes dx-bob { 50% { transform: translateY(2px); } }
+    .dx-fx.is-fx .dx-i-arrow { animation: dx-drop 480ms ease-in forwards; }
+    @keyframes dx-drop { to { transform: translateY(7px); opacity: 0; } }
+    .dx-fx.is-fx .dx-i-main { opacity: 0; transition: opacity 160ms 460ms linear; }
+    .dx-i-main { transition: opacity 160ms linear; }
+    .dx-fx.is-fx .dx-i-tick { animation: dx-draw 420ms 520ms ease-out backwards; }
+    @keyframes dx-draw { from { stroke-dashoffset: 1; opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+    .dx-fx-download.is-fx::after,
+    .dx-fx-save.is-fx::after { animation: dx-sweep 1000ms ease-in-out both; }
+    @keyframes dx-sweep { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+    /* Save: the disk label slides as if writing. */
+    .dx-fx-save:hover .dx-i-label { animation: dx-write 800ms ease-in-out infinite; }
+    @keyframes dx-write { 50% { transform: translateX(3px); } }
+
+    /* Submit: nose up-right on hover; fly off the corner and re-enter on click. */
+    .dx-fx-send:hover .dx-i-plane { transform: translate(2px, -2px); transition: transform 160ms ease-out; }
+    .dx-fx-send.is-fx .dx-i-plane { animation: dx-fly 700ms ease-in-out; }
+    @keyframes dx-fly {
+        0% { transform: translate(0, 0); opacity: 1; }
+        45% { transform: translate(16px, -16px); opacity: 0; }
+        46% { transform: translate(-16px, 16px); opacity: 0; }
+        100% { transform: translate(0, 0); opacity: 1; }
+    }
+
+    /* Plus quarter-turns; Reset tilts back, then spins one full turn on click. */
+    .dx-fx-plus:hover .dx-i-plus { transform: rotate(90deg); }
+    .dx-i-plus { transition: transform 220ms var(--dx-ease-snappy); }
+    .dx-fx-reset:hover .dx-i-spin { transform: rotate(-35deg); }
+    .dx-i-spin { transition: transform 200ms var(--dx-ease-snappy); }
+    .dx-fx-reset.is-fx .dx-i-spin { animation: dx-spin 460ms cubic-bezier(0.4, 0, 0.2, 1); }
+    @keyframes dx-spin { to { transform: rotate(360deg); } }
+
+    /* Tick and document lines redraw on hover. */
+    .dx-fx:hover .dx-i-draw { animation: dx-draw 400ms ease-out; }
+    .dx-i-draw, .dx-i-line { stroke-dasharray: 1; stroke-dashoffset: 0; }
+    .dx-fx:hover .dx-i-line { animation: dx-draw 360ms ease-out backwards; }
+    .dx-fx:hover .dx-i-line-2 { animation-delay: 140ms; }
+}
+
+/* ---------- 9. Dialogs rise out of the page ---------- */
+/* Form modals stay SOLID on purpose (see index.css) — long forms need label contrast.
+   They gain the entrance, a lit top edge and a deeper shadow, but no translucency. */
+.dx-page .app-modal {
+    box-shadow:
+        inset 0 1px 0 var(--dx-lit),
+        0 34px 70px -22px rgba(15, 23, 42, 0.5),
+        0 14px 28px -14px rgba(15, 23, 42, 0.32) !important;
+}
+:root[data-theme='dark'] .dx-page .app-modal {
+    box-shadow:
+        inset 0 1px 0 var(--dx-lit),
+        0 34px 70px -22px rgba(0, 0, 0, 0.8),
+        0 14px 28px -14px rgba(0, 0, 0, 0.6) !important;
+}
+/* A light sheen sweeps across once. The glass layers on .app-modal are switched off
+   with !important in index.css, so this needs the extra specificity to reappear. */
+.dx-page .app-modal::after {
+    content: '' !important;
+    display: block !important;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    /* The band is part of a wide background that slides, not a box that moves: a box shifted
+       past the window's right edge counts as sideways overflow and gave every window with this
+       sheen a horizontal scrollbar. Here nothing ever leaves the window. */
+    background: linear-gradient(105deg, transparent 38%, var(--dx-sheen) 50%, transparent 62%) no-repeat;
+    background-size: 260% 100%;
+    background-position: 100% 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .dx-page .app-modal-backdrop { animation: dx-fade 200ms ease-out; }
+    .dx-page .app-modal {
+        transform-origin: 50% 100%;
+        animation: dx-dialog-in var(--dx-dur-soft) var(--dx-ease-soft) backwards;
+    }
+    .dx-page .app-modal::after { animation: dx-sheen 900ms 180ms ease-out both; }
+    @keyframes dx-fade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes dx-dialog-in {
+        from {
+            opacity: 0;
+            transform: perspective(900px) translateY(42px) translateZ(-150px) rotateX(-10deg) scale(0.94);
+        }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes dx-sheen { to { background-position: 0% 0; } }
+}
+
+/* ---------- 10. Status pill flip (when a status changed since last seen) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+    .dx-flip {
+        display: inline-block;
+        animation: dx-flip 520ms var(--dx-ease-out) backwards;
+    }
+    @keyframes dx-flip {
+        0% { opacity: 0; transform: perspective(240px) rotateX(-90deg); }
+        60% { opacity: 1; transform: perspective(240px) rotateX(12deg); }
+        100% { opacity: 1; transform: perspective(240px) rotateX(0deg); }
+    }
+    /* Received: a green ring pulses out once the flip lands. */
+    .dx-flip.dx-pulse { animation: dx-flip 520ms var(--dx-ease-out) backwards, dx-ring 1000ms 480ms ease-out; }
+    @keyframes dx-ring {
+        from { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+        to { box-shadow: 0 0 0 12px rgba(22, 163, 74, 0); }
+    }
+    /* Cancelled: a short shake. */
+    .dx-flip.dx-shake { animation: dx-flip 520ms var(--dx-ease-out) backwards, dx-shake 420ms 480ms ease-in-out; }
+    @keyframes dx-shake {
+        20% { transform: translateX(-4px); }
+        40% { transform: translateX(4px); }
+        60% { transform: translateX(-3px); }
+        80% { transform: translateX(2px); }
+    }
+}
+
+/* ---------- 11. Skeletons (shimmer via transform, never background-position) ---------- */
+.dx-skel {
+    position: relative;
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--dx-skel-a);
+}
+.dx-skel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--dx-skel-b), transparent);
+    transform: translateX(-100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .dx-skel::after { animation: dx-shimmer 1.3s ease-in-out infinite; }
+    @keyframes dx-shimmer { to { transform: translateX(100%); } }
+}
+.dx-skel-header,
+.dx-skel-card {
+    background: var(--dx-glass-fill-strong);
+    border: 1px solid var(--dx-glass-line);
+    border-radius: var(--dx-r-lg);
+    box-shadow: var(--dx-shadow-glass);
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+}
+
+/* ---------- 13. Tables: a glass panel, a tinted header band, a hover row ---------- */
+.dx-page .table-container {
+    background: var(--dx-glass-fill-strong);
+    border: 1px solid var(--dx-glass-line);
+    border-radius: var(--dx-r-lg);
+    box-shadow: var(--dx-shadow-glass);
+}
+.dx-page .table thead {
+    background: linear-gradient(180deg, var(--dx-th-top), var(--dx-th-bot));
+    border-bottom-color: var(--dx-glass-line);
+}
+.dx-page .table th { letter-spacing: 0.06em; }
+.dx-page .table tbody tr:hover { background: var(--sh-row-hover); }
+@media (prefers-reduced-motion: no-preference) {
+    .dx-page .table tbody tr { transition: background-color 160ms ease-out; }
+}
+
+/* Text fields sit slightly recessed, like the groove of the theme switch. */
+.dx-page .input-field,
+.dx-page select.input-field {
+    box-shadow: var(--dx-input-inset);
+}
+.dx-page .input-field:focus {
+    box-shadow: var(--dx-input-inset), 0 0 0 3px var(--dx-focus-ring, rgba(37, 99, 235, 0.22));
+}
+
+/* ---------- 14. Safety net: buttons that colour themselves inline ----------
+   About fifty buttons across the app are written as <button style={{ background: '#10B981',
+   ... }}> and never carry a .btn class, so none of the rules above reach them. Rather than
+   rewrite each page in one go, any such solid-coloured button gets the raised recipe here,
+   and the handful of colours the app actually uses are mapped onto the AA-checked variants
+   (the raw Tailwind 500s with white text were 2.5-3.8:1).
+
+   The browser serialises hex colours as rgb(r, g, b) in the style attribute, which is why
+   the selectors below are written that way.
+   Buttons that are deliberately plain (transparent / none, theme-var surfaces, gradients) and
+   the shell's own controls are left exactly as they were. */
+/* Only SOLID buttons: a plain icon button that merely uses one of these colours for its text (e.g. a red ✕ with
+   `background: none`) must keep its own colour, not be turned white. */
+.dx-page button[style*="rgb(59, 130, 246)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(0, 102, 204)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(37, 99, 235)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(29, 78, 216)"]:not([style*="background: none"]):not([style*="background: transparent"]) {
+    --lb-top: var(--dx-primary-top); --lb-bot: var(--dx-primary-bot); --lb-line: var(--dx-primary-line); --lb-glow: var(--dx-primary-glow);
+    color: #ffffff !important;
+}
+.dx-page button[style*="rgb(16, 185, 129)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(5, 150, 105)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(22, 163, 74)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(21, 128, 61)"]:not([style*="background: none"]):not([style*="background: transparent"]) {
+    --lb-top: var(--dx-ok-top); --lb-bot: var(--dx-ok-bot); --lb-line: var(--dx-ok-line); --lb-glow: var(--dx-ok-glow);
+    color: #ffffff !important;
+}
+.dx-page button[style*="rgb(239, 68, 68)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(220, 38, 38)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(185, 28, 28)"]:not([style*="background: none"]):not([style*="background: transparent"]) {
+    --lb-top: var(--dx-danger-top); --lb-bot: var(--dx-danger-bot); --lb-line: var(--dx-danger-line); --lb-glow: var(--dx-danger-glow);
+    color: #ffffff !important;
+}
+.dx-page button[style*="rgb(245, 158, 11)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(217, 119, 6)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(251, 191, 36)"]:not([style*="background: none"]):not([style*="background: transparent"]) {
+    --lb-top: var(--dx-warn-top); --lb-bot: var(--dx-warn-bot); --lb-line: var(--dx-warn-line); --lb-glow: var(--dx-warn-glow);
+    color: var(--dx-warn-text) !important;
+}
+.dx-page button[style*="rgb(139, 92, 246)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(107, 114, 128)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(75, 85, 99)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(51, 65, 85)"]:not([style*="background: none"]):not([style*="background: transparent"]) {
+    --lb-top: var(--dx-slate-top); --lb-bot: var(--dx-slate-bot); --lb-line: var(--dx-slate-line); --lb-glow: var(--dx-slate-glow);
+    color: #ffffff !important;
+}
+.dx-page button[style*="rgb(229, 231, 235)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(243, 244, 246)"]:not([style*="background: none"]):not([style*="background: transparent"]),
+.dx-page button[style*="rgb(209, 213, 219)"]:not([style*="background: none"]):not([style*="background: transparent"]) {
+    --lb-top: var(--dx-neutral-top); --lb-bot: var(--dx-neutral-bot); --lb-line: var(--dx-neutral-line); --lb-glow: transparent;
+    color: var(--text-strong) !important;
+}
+
+.dx-page button[style*="background"]:not([style*="background: none"]):not([style*="background: transparent"]):not([style*="background-color: transparent"]):not([style*="var("]):not([style*="gradient"]):not(.btn):not(.nav-glass-btn):not(.theme-switch):not(.signout-btn):not(.sb-collapse):not(.glass-tab):not(.nav-pop-link):not(.nav-note):not(.search-result):not(:disabled) {
+    /* Known colours get an opaque gradient; anything else gets a translucent sheen over its own
+       colour, so an unfamiliar button still reads as raised without changing its hue. */
+    background-image: linear-gradient(180deg, var(--lb-top, rgba(255, 255, 255, 0.24)), var(--lb-bot, rgba(0, 0, 0, 0.16))) !important;
+    border: 1px solid var(--lb-line, rgba(8, 20, 55, 0.3)) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.4),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.3),
+        0 1px 2px rgba(15, 23, 42, 0.25),
+        0 8px 14px -8px var(--lb-glow, rgba(15, 23, 42, 0.45)) !important;
+    text-decoration: none;
+}
+.dx-page button[style*="background"]:not([style*="background: none"]):not([style*="background: transparent"]):not([style*="background-color: transparent"]):not([style*="var("]):not([style*="gradient"]):not(.btn):not(.nav-glass-btn):not(.theme-switch):not(.signout-btn):not(.sb-collapse):not(.glass-tab):not(.nav-pop-link):not(.nav-note):not(.search-result):not(:disabled):hover {
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.4),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.3),
+        0 1px 2px rgba(15, 23, 42, 0.25),
+        0 12px 18px -8px var(--lb-glow, rgba(15, 23, 42, 0.5)) !important;
+}
+.dx-page button[style*="background"]:not([style*="background: none"]):not([style*="background: transparent"]):not([style*="background-color: transparent"]):not([style*="var("]):not([style*="gradient"]):not(.btn):not(.nav-glass-btn):not(.theme-switch):not(.signout-btn):not(.sb-collapse):not(.glass-tab):not(.nav-pop-link):not(.nav-note):not(.search-result):not(:disabled):active {
+    box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.34) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .dx-page button[style*="background"]:not(.btn):not(.nav-glass-btn):not(:disabled):hover { transform: translateY(-1px); }
+    .dx-page button[style*="background"]:not(.btn):not(.nav-glass-btn):not(:disabled):active { transform: translateY(1px); }
+    .dx-page button[style*="background"]:not(.btn):not(.nav-glass-btn) {
+        transition: transform 140ms cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 200ms ease-out;
+    }
+}
+
+/* ---- Cards and banners that colour themselves inline ----
+   Same idea as the buttons above: many screens draw their panels as
+   <div style={{ background: 'var(--surface)' | white, borderRadius, border }}> and their page
+   banners as a solid brand-blue <div>. These pick up the glass panel / blue lozenge treatment
+   without a per-page rewrite. Scope is deliberately tight: only divs that are visibly cards
+   (they set a radius), never anything positioned (dropdowns, overlays), never anything inside
+   a modal (those stay solid for legibility) or inside another panel that already has a
+   treatment (no panels-in-panels stacking shadows). */
+.dx-page div[style*="border-radius"]:is([style*="background: var(--surface)"], [style*="background: white"], [style*="background: rgb(255, 255, 255)"]):not([style*="position: fixed"]):not([style*="position: absolute"]):not(.app-modal):not(.app-modal *):not(.voucher-modal *):not(.team-modal-card *):not(.glass-card):not(.glass-card *):not(.metric-card):not(.table-container *) {
+    background: var(--dx-glass-fill-strong) !important;
+    border-color: var(--dx-glass-line) !important;
+    box-shadow: var(--dx-shadow-glass) !important;
+}
+.dx-page div[style*="background: rgb(0, 102, 204)"][style*="padding"]:not([style*=" width:"]):not([style*="border-radius: 50%"]):not([style*="position: fixed"]):not(.app-modal *):not(.voucher-modal *) {
+    background: linear-gradient(180deg, var(--dx-primary-top), var(--dx-primary-bot)) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.35),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+        0 18px 34px -18px var(--dx-primary-glow) !important;
+}
+
+/* Text hard-coded to the light-theme brand blue (#0066CC) is too dim on a dark page.
+   Light mode is left exactly as written. */
+:root[data-theme='dark'] .dx-page :is(h1, h2, h3, h4, p, span, strong, a, td, th, div)[style*="color: rgb(0, 102, 204)"] {
+    color: var(--stat-blue) !important;
+}
+
+/* ---------- 12. Print: flat and still ---------- */
+/* Scoped to what THIS file adds. It deliberately does not blanket-strip backgrounds, so a
+   page's existing print layout keeps its own images and fills. */
+@media print {
+    .dx-aurora, .dx-grid { display: none !important; }
+    :root .app-global-layout.dx-shell { background: #ffffff !important; }
+    :root:has(.dx-shell) body { background: #ffffff; }
+    .dx-page *,
+    .dx-page *::before,
+    .dx-page *::after {
+        box-shadow: none !important;
+        animation: none !important;
+        transition: none !important;
+    }
+    .dx-page .btn { background-image: none !important; }
+}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import Select from './Select';
 
 // Correcting a job's costing to what was actually printed.
 //
@@ -197,33 +198,33 @@ const CostEditor = ({ jobId, authHeaders, canEdit = false, onChanged, onClose })
                                     </td>
                                     <td>
                                         {editable && isPrint ? (
-                                            <select className="input-field" style={{ ...CELL, width: '3.8rem' }}
+                                            <Select className="input-field" style={{ ...CELL, width: '3.8rem' }}
                                                     value={l.paper_size || NOT_SET}
                                                     onChange={(e) => patchRow(key, { paper_size: e.target.value === NOT_SET ? null : e.target.value })}>
                                                 {!l.paper_size && <option value={NOT_SET}>—</option>}
                                                 {sizeOpts.map((s) => <option key={s} value={s}>{s}</option>)}
-                                            </select>
+                                            </Select>
                                         ) : (l.paper_size || '—')}
                                     </td>
                                     <td>
                                         {editable && isPrint ? (
-                                            <select className="input-field" style={{ ...CELL, width: '3.8rem' }}
+                                            <Select className="input-field" style={{ ...CELL, width: '3.8rem' }}
                                                     value={l.paper_gsm || NOT_SET}
                                                     onChange={(e) => patchRow(key, { paper_gsm: e.target.value === NOT_SET ? null : e.target.value })}>
                                                 {!l.paper_gsm && <option value={NOT_SET}>—</option>}
                                                 {gsmOpts.map((g) => <option key={g} value={g}>{g}</option>)}
-                                            </select>
+                                            </Select>
                                         ) : (l.paper_gsm || '—')}
                                     </td>
                                     <td>
                                         {editable && isPrint ? (
-                                            <select className="input-field" style={{ ...CELL, width: '4.2rem' }}
+                                            <Select className="input-field" style={{ ...CELL, width: '4.2rem' }}
                                                     value={l.colour_mode || NOT_SET}
                                                     onChange={(e) => patchRow(key, { colour_mode: e.target.value === NOT_SET ? null : e.target.value })}>
                                                 {!l.colour_mode && <option value={NOT_SET}>—</option>}
                                                 <option value="BW">B/W</option>
                                                 <option value="COLOUR">Colour</option>
-                                            </select>
+                                            </Select>
                                         ) : (l.colour_mode || '—')}
                                     </td>
                                     <td style={{ textAlign: 'right', fontFamily: 'monospace',
@@ -272,26 +273,26 @@ const CostEditor = ({ jobId, authHeaders, canEdit = false, onChanged, onClose })
                     </div>
                     <div className="input-group" style={{ margin: 0 }}>
                         <label className="input-label">Size</label>
-                        <select className="input-field" style={{ ...CELL, width: '6rem' }} value={draft.paper_size}
+                        <Select className="input-field" style={{ ...CELL, width: '6rem' }} value={draft.paper_size}
                                 onChange={(e) => setDraft({ ...draft, paper_size: e.target.value })}>
                             {(sizes.length ? sizes : ['A4', 'A3']).map((s) => <option key={s}>{s}</option>)}
-                        </select>
+                        </Select>
                     </div>
                     <div className="input-group" style={{ margin: 0 }}>
                         <label className="input-label">GSM</label>
-                        <select className="input-field" style={{ ...CELL, width: '6rem' }} value={draft.paper_gsm}
+                        <Select className="input-field" style={{ ...CELL, width: '6rem' }} value={draft.paper_gsm}
                                 onChange={(e) => setDraft({ ...draft, paper_gsm: e.target.value })}>
                             {(gsmsFor(draft.paper_size, draft.colour_mode).length
                                 ? gsmsFor(draft.paper_size, draft.colour_mode) : ['80', '100']).map((g) => <option key={g}>{g}</option>)}
-                        </select>
+                        </Select>
                     </div>
                     <div className="input-group" style={{ margin: 0 }}>
                         <label className="input-label">Colour</label>
-                        <select className="input-field" style={{ ...CELL, width: '7rem' }} value={draft.colour_mode}
+                        <Select className="input-field" style={{ ...CELL, width: '7rem' }} value={draft.colour_mode}
                                 onChange={(e) => setDraft({ ...draft, colour_mode: e.target.value })}>
                             <option value="BW">B/W</option>
                             <option value="COLOUR">Colour</option>
-                        </select>
+                        </Select>
                     </div>
                     <button className="btn btn-sm btn-primary" disabled={!draft.quantity} onClick={addRow}>Add</button>
                     <button className="btn btn-sm btn-outline" onClick={() => setAdding(false)}>Cancel</button>

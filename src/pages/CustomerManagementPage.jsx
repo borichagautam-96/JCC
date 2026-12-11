@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
+import PageSkeleton from '../components/PageSkeleton';
+import EmptyState from '../components/EmptyState';
 
 const CustomerManagementPage = () => {
     const [customers, setCustomers] = useState([]);
@@ -125,7 +127,7 @@ const CustomerManagementPage = () => {
     };
 
     const handleDelete = async (customerId) => {
-        const confirmed = await dialog.confirm('Are you sure you want to delete this customer?');
+        const confirmed = await dialog.confirm('Are you sure you want to delete this customer?', { title: 'Delete customer', confirmLabel: 'Delete customer' });
         if (!confirmed) return;
 
         try {
@@ -151,7 +153,7 @@ const CustomerManagementPage = () => {
     };
 
     if (loading) {
-        return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading customers...</div>;
+        return <PageSkeleton table rows={7} columns={5} />;
     }
 
     return (
@@ -261,9 +263,7 @@ const CustomerManagementPage = () => {
                         <tbody>
                             {customers.length === 0 ? (
                                 <tr>
-                                    <td colSpan="7" style={{ textAlign: 'center', padding: '3rem', color: '#999' }}>
-                                        No customers found. Upload an Excel file or add manually.
-                                    </td>
+                                    <td colSpan="7" style={{ padding: 0 }}><EmptyState icon="inbox" title="No customers found. Upload an Excel file or add manually." compact /></td>
                                 </tr>
                             ) : (
                                 customers.map(customer => (

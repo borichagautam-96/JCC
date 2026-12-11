@@ -1,168 +1,193 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
-// Premium animated download button.
+// A download button whose file visibly leaves for the downloads tray.
 //
-// The button itself is never redesigned — it renders whatever children/className
-// the caller passes and keeps its exact box. The whole animation (arrow launch,
-// parachute descent, progress meter, success check) is drawn in a fixed-position
-// overlay anchored to the button's rect, so it escapes `overflow:hidden` ancestors
-// (e.g. table shells) and can never reflow the page.
+// The button keeps whatever look the caller gives it. On click its icon becomes a spinning ring
+// while the file is fetched; once the file has been handed to the browser the ring turns into a
+// green tick and a small page lifts out of the button, flips, and curves up to the top-right corner,
+// which is where Chrome and Edge show downloads. Nothing flies if the download fails.
 //
-// Timeline: launch → parachute descent (synced to 0→100%) → landing bounce → ✓.
+// Either pass `onDownload` (async; return false when it failed and has told the user why) or, when
+// the file is already in hand, `href` and `fileName`. `tag` is the line printed on the page, normally
+// the claim number. The page is drawn in <body>, so no dialog or table can clip it.
+// Styles: styles/download.css.
 
-const LAUNCH_MS = 340;    // anticipation dip + upward launch
-const DESCENT_MS = 2000;  // parachute descent, locked to the progress readout
-const LAND_MS = 280;      // bounce + parachute fold
-const SUCCESS_MS = 1500;  // hold the ✓ state
-const RISE_PX = 80;
+const MIN_RING_MS = 320;   // long enough to be seen when the file is instant
+const FLIGHT_MS = 1150;
+const GHOSTS = 2;          // fading copies trailing the page
+const DONE_MS = 1700;
 
-// Gentle accel→decel. Gives a parachute's terminal-velocity feel and makes the
-// readout ramp the way the reference does (5 → 12 → 24 → … → 91 → 100).
-const easeInOutSine = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+const saveFile = (href, fileName) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = fileName || '';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+};
+
+const fileKind = (fileName) => {
+    const ext = /\.([a-z0-9]+)$/i.exec(fileName || '')?.[1]?.toLowerCase();
+    if (!ext || ext === 'pdf') return 'PDF';
+    if (['png', 'jpg', 'jpeg'].includes(ext)) return 'IMG';
+    return 'FILE';
+};
+
+// Rise and flip out of the button, hang for a beat, then accelerate along a curve to the corner.
+const flightPath = (from, to) => {
+    const lift = { x: from.x, y: Math.max(46, from.y - 78) };
+    const bend = { x: lift.x + (to.x - lift.x) * 0.2, y: Math.max(8, Math.min(lift.y, to.y) - 60) };
+    const frame = (offset, p, turn, tilt, scale, opacity) => ({
+        offset,
+        opacity,
+        transform: `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%) perspective(600px) rotateY(${turn}deg) rotate(${tilt}deg) scale(${scale})`,
+    });
+    const frames = [
+        frame(0, from, -140, 0, 0.2, 0),
+        frame(0.2, lift, 0, -10, 1.18, 1),
+        frame(0.34, { x: lift.x, y: lift.y - 6 }, 0, -5, 1.05, 1),
+    ];
+    for (let i = 1; i <= 10; i += 1) {
+        const u = i / 10;
+        const t = u * u;
+        const at = (a, b, c) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
+        frames.push(frame(0.34 + 0.66 * u, { x: at(lift.x, bend.x, to.x), y: at(lift.y, bend.y, to.y) },
+            0, -5 + 32 * t, 1.05 - 0.77 * t, u > 0.85 ? Math.max(0, (1 - u) / 0.15) : 1));
+    }
+    return frames;
+};
+
+const Flight = ({ from, tag, kind }) => {
+    const rootRef = useRef(null);
+    const to = { x: window.innerWidth - 92, y: 18 };
+
+    useLayoutEffect(() => {
+        const frames = flightPath(from, to);
+        const pages = rootRef.current.querySelectorAll('.dl-page');
+        const running = [...pages].map((page, i) => page.animate?.(frames, {
+            duration: FLIGHT_MS, delay: (pages.length - 1 - i) * 60, fill: 'both',
+        }));
+        return () => running.forEach((a) => a?.cancel());
+        // The path is fixed for the life of one flight.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    return createPortal(
+        <div className="dl-flight" ref={rootRef} aria-hidden="true">
+            {/* Ghosts first, so the real page (last) is drawn on top and leaves first. */}
+            {Array.from({ length: GHOSTS + 1 }, (_, i) => (
+                <div key={i} className={`dl-page${i < GHOSTS ? ` is-ghost is-ghost-${GHOSTS - i}` : ''}`}>
+                    <div className="dl-sheet">
+                        <i className="dl-fold" />
+                        <span className={`dl-kind is-${kind.toLowerCase()}`}>{kind}</span>
+                        <i className="dl-line" />
+                        <i className="dl-line" />
+                        <i className="dl-line is-short" />
+                        {tag && <span className="dl-tag">{tag}</span>}
+                    </div>
+                </div>
+            ))}
+            <i className="dl-landing" style={{ left: to.x, top: to.y, animationDelay: `${FLIGHT_MS - 140}ms` }} />
+        </div>,
+        document.body,
+    );
+};
 
 const DownloadButton = ({
     onDownload,
+    href,
+    fileName,
+    tag,
     className = '',
-    children = 'Download PDF',
-    successLabel = 'Download Complete',
-    title,
+    children,
     disabled = false,
+    ...rest
 }) => {
-    const [phase, setPhase] = useState('idle'); // idle | launch | descend | land | success
-    const [anchor, setAnchor] = useState(null);
-
+    const [phase, setPhase] = useState('idle');     // idle | preparing | done
+    const [mark, setMark] = useState(null);         // where the ring and tick sit inside the button
+    const [from, setFrom] = useState(null);         // set while a page is in the air
     const btnRef = useRef(null);
-    const flyerRef = useRef(null);
-    const fillRef = useRef(null);
-    const pctRef = useRef(null);
-    const rafRef = useRef(null);
-    const timersRef = useRef([]);
+    const timerRef = useRef(null);
     const aliveRef = useRef(true);
+    const busyRef = useRef(false);
 
-    // NOTE: must re-arm on mount. StrictMode (dev) runs mount → cleanup → mount,
-    // so setting this only in the cleanup would leave it false forever and every
-    // queued phase callback would bail out mid-animation.
+    // Re-armed on mount: StrictMode runs mount, cleanup, mount.
     useEffect(() => {
         aliveRef.current = true;
-        return () => {
-            aliveRef.current = false;
-            timersRef.current.forEach(clearTimeout);
-            if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        };
+        return () => { aliveRef.current = false; clearTimeout(timerRef.current); };
     }, []);
 
-    const later = (fn, ms) => { timersRef.current.push(setTimeout(fn, ms)); };
+    const handleClick = async () => {
+        if (busyRef.current || disabled) return;
+        busyRef.current = true;
 
-    const reset = useCallback(() => {
-        setPhase('idle');
-        setAnchor(null);
-    }, []);
+        // The ring replaces the icon where there is one, and sits in the middle of a text-only button.
+        const button = btnRef.current;
+        const box = button.getBoundingClientRect();
+        const icon = button.querySelector(':scope > svg:not(.dl-mark)')?.getBoundingClientRect();
+        const size = icon ? Math.max(16, icon.width) : 16;
+        const centre = icon
+            ? { x: icon.left - box.left + icon.width / 2, y: icon.top - box.top + icon.height / 2 }
+            : { x: box.width / 2, y: box.height / 2 };
+        setMark({ onIcon: !!icon, style: { left: centre.x - size / 2 - button.clientLeft, top: centre.y - size / 2 - button.clientTop, width: size, height: size } });
+        setPhase('preparing');
 
-    // Descent + progress are driven from one clock, so the arrow lands exactly at 100%.
-    // Writes straight to the DOM — no React re-render per frame.
-    const runDescent = useCallback(() => {
-        const start = performance.now();
-        const tick = (now) => {
-            if (!aliveRef.current) return;
-            const t = Math.min(1, (now - start) / DESCENT_MS);
-            const e = easeInOutSine(t);
-            if (flyerRef.current) {
-                flyerRef.current.style.transform = `translateY(${(-RISE_PX * (1 - e)).toFixed(2)}px)`;
-            }
-            if (fillRef.current) fillRef.current.style.width = `${(e * 100).toFixed(2)}%`;
-            if (pctRef.current) pctRef.current.textContent = `${Math.round(e * 100)}%`;
-            if (t < 1) rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-    }, []);
-
-    const handleClick = useCallback(() => {
-        if (phase !== 'idle' || disabled) return;
-
-        timersRef.current = []; // previous run has fully drained; start clean
-        const r = btnRef.current?.getBoundingClientRect();
-        if (r) setAnchor({ cx: r.left + r.width / 2, top: r.top, height: r.height });
-        setPhase('launch');
-
-        // Kick the real download off immediately so network time overlaps the
-        // animation instead of stacking after it.
         const work = Promise.resolve()
-            .then(() => onDownload?.())
-            .catch((err) => {
-                console.error('Download failed:', err);
-                return false;
-            });
+            .then(() => (href ? saveFile(href, fileName) : onDownload?.()))
+            .catch((error) => { console.error('Download failed:', error); return false; });
+        const [ok] = await Promise.all([work, wait(MIN_RING_MS)]);
+        if (!aliveRef.current) return;
 
-        later(() => {
+        if (ok === false) { setPhase('idle'); busyRef.current = false; return; }
+        setPhase('done');
+        if (!reducedMotion()) {
+            const now = btnRef.current.getBoundingClientRect();
+            setFrom({ x: now.left + now.width / 2, y: now.top + now.height / 2 });
+        }
+        timerRef.current = setTimeout(() => {
             if (!aliveRef.current) return;
-            setPhase('descend');
-            runDescent();
-        }, LAUNCH_MS);
-
-        later(() => {
-            if (aliveRef.current) setPhase('land');
-        }, LAUNCH_MS + DESCENT_MS);
-
-        later(async () => {
-            if (!aliveRef.current) return;
-            const ok = await work; // only claim success once the file is actually ready
-            if (!aliveRef.current) return;
-            if (ok === false) { reset(); return; } // caller surfaces its own error dialog
-            setPhase('success');
-            later(() => { if (aliveRef.current) reset(); }, SUCCESS_MS);
-        }, LAUNCH_MS + DESCENT_MS + LAND_MS);
-    }, [phase, disabled, onDownload, runDescent, reset]);
-
-    const busy = phase !== 'idle';
+            setPhase('idle');
+            setFrom(null);
+            busyRef.current = false;
+        }, DONE_MS);
+    };
 
     return (
         <>
             <button
+                {...rest}
                 ref={btnRef}
                 type="button"
                 onClick={handleClick}
-                disabled={disabled || busy}
-                title={title}
-                aria-busy={busy}
-                className={`dl-btn ${className}${busy ? ' is-busy' : ''}`}
+                disabled={disabled}
+                aria-busy={phase === 'preparing'}
+                data-state={phase === 'idle' ? undefined : phase}
+                data-mark={phase === 'idle' ? undefined : (mark?.onIcon ? 'icon' : 'centre')}
+                className={`dl-btn ${className}`}
             >
                 {children}
+                {phase !== 'idle' && (
+                    <svg className="dl-mark" viewBox="0 0 20 20" style={mark?.style} aria-hidden="true">
+                        {phase === 'preparing' ? (
+                            <>
+                                <circle className="dl-ring-track" cx="10" cy="10" r="8" />
+                                <circle className="dl-ring" cx="10" cy="10" r="8" />
+                            </>
+                        ) : (
+                            <>
+                                <circle className="dl-disc" cx="10" cy="10" r="10" />
+                                <path className="dl-tick" d="M5.5 10.4l3 3 6-6.4" />
+                            </>
+                        )}
+                    </svg>
+                )}
             </button>
-
-            {anchor && busy && (
-                <div
-                    className={`dl-stage dl-${phase}`}
-                    style={{ left: `${anchor.cx}px`, top: `${anchor.top}px`, '--dl-h': `${anchor.height}px` }}
-                    aria-hidden="true"
-                >
-                    <div className="dl-flyer" ref={flyerRef}>
-                        <div className="dl-sway">
-                            <svg className="dl-chute" viewBox="0 0 40 27" width="38" height="26">
-                                <path d="M2 19 A18 18 0 0 1 38 19" fill="#DBEAFE" stroke="#3B82F6" strokeWidth="2" strokeLinejoin="round" />
-                                <path d="M2 19 L20 26 M20 19 L20 26 M38 19 L20 26" stroke="#3B82F6" strokeWidth="1.3" fill="none" strokeLinecap="round" />
-                            </svg>
-                            <svg className="dl-arrow" viewBox="0 0 24 24" width="18" height="18">
-                                <path d="M12 4v11" stroke="#2563EB" strokeWidth="2.4" strokeLinecap="round" />
-                                <path d="M6.5 11.5L12 17l5.5-5.5" stroke="#2563EB" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                            </svg>
-                        </div>
-                    </div>
-
-                    <div className="dl-meter">
-                        <div className="dl-track"><div className="dl-fill" ref={fillRef} /></div>
-                        <span className="dl-pct" ref={pctRef}>0%</span>
-                    </div>
-
-                    {phase === 'success' && (
-                        <div className="dl-done">
-                            <svg viewBox="0 0 24 24" width="15" height="15">
-                                <path className="dl-check" d="M4 12.5l5 5L20 6.5" fill="none" stroke="#16A34A" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
-                            <span>{successLabel}</span>
-                        </div>
-                    )}
-                </div>
-            )}
+            <span className="dx-sr-only" role="status">{phase === 'done' ? `${fileName || tag || 'File'} downloaded` : ''}</span>
+            {from && <Flight from={from} tag={tag} kind={fileKind(fileName)} />}
         </>
     );
 };

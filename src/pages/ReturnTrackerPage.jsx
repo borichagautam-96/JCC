@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import DatePicker from '../components/DatePicker';
 import { useAuth, getDeviceId } from '../contexts/AuthContext';
 import { useDialog } from '../components/DialogProvider';
+import Select from '../components/Select';
+import EmptyState from '../components/EmptyState';
 
 const formatAssetCategory = (category) => {
   const raw = String(category || '').trim();
@@ -498,25 +500,25 @@ const ReturnTrackerPage = () => {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
-          <select className="input-field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <Select className="input-field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="all">All Status</option>
             <option value="to_return">To Return</option>
             <option value="pending_approval">Pending Approval</option>
             <option value="overdue">Overdue</option>
             <option value="returned">Returned</option>
-          </select>
-          <select className="input-field" value={vendorFilter} onChange={(e) => setVendorFilter(e.target.value)}>
+          </Select>
+          <Select className="input-field" value={vendorFilter} onChange={(e) => setVendorFilter(e.target.value)}>
             <option value="all">All Vendors</option>
             {vendorOptions.map((vendor) => (
               <option key={vendor} value={vendor}>{vendor}</option>
             ))}
-          </select>
-          <select className="input-field" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+          </Select>
+          <Select className="input-field" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
             <option value="all">All Categories</option>
             {categoryOptions.map((category) => (
               <option key={category} value={category}>{formatAssetCategory(category)}</option>
             ))}
-          </select>
+          </Select>
           <DatePicker value={fromDate} onChange={(e) => setFromDate(e.target.value)} placeholder="From date" />
           <DatePicker value={toDate} onChange={(e) => setToDate(e.target.value)} placeholder="To date" />
           <button type="button" className="btn btn-outline" onClick={exportCsv}>Export CSV</button>
@@ -550,7 +552,7 @@ const ReturnTrackerPage = () => {
                 <tbody>
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={11} style={{ color: 'var(--text-muted)' }}>No issued/return records found for current filters.</td>
+                      <td colSpan={11} style={{ padding: 0 }}><EmptyState icon="search" title="No issued/return records found for current filters." compact /></td>
                     </tr>
                   ) : (
                     filteredRows.map((row) => (
@@ -631,7 +633,7 @@ const ReturnTrackerPage = () => {
         <h3 style={{ marginTop: 0 }}>Assets</h3>
         <div className="input-group" style={{ maxWidth: '320px' }}>
           <label className="input-label" htmlFor="asset-management-category-filter">Search by Category</label>
-          <select
+          <Select
             id="asset-management-category-filter"
             className="input-field"
             value={assetCategoryFilter}
@@ -641,7 +643,7 @@ const ReturnTrackerPage = () => {
             {assetCategoryOptions.map((category) => (
               <option key={category} value={category}>{formatAssetCategory(category)}</option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {loadingAssets ? (
@@ -666,7 +668,7 @@ const ReturnTrackerPage = () => {
               <tbody>
                 {filteredAssets.length === 0 ? (
                   <tr>
-                    <td colSpan={10} style={{ color: 'var(--text-muted)' }}>No assets found for the selected category.</td>
+                    <td colSpan={10} style={{ padding: 0 }}><EmptyState icon="inbox" title="No assets found for the selected category." compact /></td>
                   </tr>
                 ) : (
                   filteredAssets.map((asset) => {
@@ -819,7 +821,7 @@ const ReturnTrackerPage = () => {
 
               <div className="input-group">
                 <label className="input-label" htmlFor="edit-asset-category">Category</label>
-                <select
+                <Select
                   id="edit-asset-category"
                   className="input-field"
                   value={editAssetForm.category}
@@ -832,7 +834,7 @@ const ReturnTrackerPage = () => {
                   <option value="server">Server</option>
                   <option value="ups">UPS</option>
                   <option value="other">Other</option>
-                </select>
+                </Select>
               </div>
 
               <div className="input-group">

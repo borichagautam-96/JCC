@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { formatDate } from '../utils/datetime';
+import ApprovalJourney from '../components/ApprovalJourney';
+import ApprovedSeal from '../components/ApprovedSeal';
+import ClaimChanges from '../components/ClaimChanges';
+import { claimRound } from '../utils/claimRound';
 
 // Approval reached from the one-click link in an approval email.
 //
@@ -10,12 +14,12 @@ import { formatDate } from '../utils/datetime';
 // approver sees the claim inside the app, with the full details they need to
 // decide, rather than a three-row summary on a blank page.
 
-const Row = ({ label, value, strong }) => (
-    <div style={{
+const Row = ({ label, value, strong, changed }) => (
+    <div className={changed ? 'al-changed' : undefined} style={{
         display: 'flex', justifyContent: 'space-between', gap: '1rem',
         padding: '0.55rem 0', borderBottom: '1px solid var(--border)',
     }}>
-        <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{label}</span>
+        <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{label}{changed && <span className="al-tag">Changed</span>}</span>
         <span style={{
             color: 'var(--text-strong)', fontSize: '0.9rem', textAlign: 'right',
             fontWeight: strong ? 700 : 500,
@@ -79,10 +83,20 @@ const ApprovalLinkPage = () => {
     }
 
     if (done) {
+        // Level 2 is the last approval; level 1 hands the claim to the final approver.
+        const finalLevel = Number(done.level) === 2;
         return (
             <Panel accent="var(--stat-emerald)">
-                <h1 style={{ margin: '0 0 0.5rem', fontSize: '1.4rem', color: 'var(--stat-emerald)' }}>Approved</h1>
-                <p style={{ color: 'var(--text-body)', margin: '0 0 1.25rem' }}>{done.message}</p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem', margin: '0 0 1.1rem' }}>
+                    <ApprovedSeal />
+                    <div>
+                        <h1 style={{ margin: '0 0 0.3rem', fontSize: '1.5rem', color: 'var(--stat-emerald)' }}>Approved</h1>
+                        <p style={{ color: 'var(--text-body)', margin: 0 }}>{done.message}</p>
+                    </div>
+                </div>
+                <div style={{ margin: '0 0 1.25rem' }}>
+                    <ApprovalJourney stage={finalLevel ? 3 : 2} from={Number(done.level) || 1} mode={finalLevel ? 'done' : 'live'} />
+                </div>
                 <button className="btn btn-primary" onClick={() => navigate('/hub')}>Go to the portal</button>
             </Panel>
         );
@@ -110,6 +124,9 @@ const ApprovalLinkPage = () => {
 
     const v = state.voucher || {};
     const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+    // A claim that came back: the answer or what changed, with a mark on each new value.
+    const round = state.history ? claimRound(state.history) : null;
+    const changed = (label) => Boolean(round?.changes?.some((c) => c.label === label));
 
     return (
         <Panel accent="var(--primary)">
@@ -127,24 +144,30 @@ const ApprovalLinkPage = () => {
                 Check the details below before you approve.
             </p>
 
+            <div style={{ margin: '0 0 1.25rem' }}>
+                <ApprovalJourney stage={Number(state.level) === 2 ? 2 : 1} mode="live" />
+            </div>
+
+            <ClaimChanges round={round} />
+
             <div style={{ marginBottom: '1.25rem' }}>
                 <Row label="Claimed by" value={v.claimedBy} />
                 <Row label="Supplier" value={v.supplier} />
-                <Row label="Invoice No." value={v.invoiceNumber} />
+                <Row label="Invoice No." value={v.invoiceNumber} changed={changed('Invoice number')} />
                 <Row label="Invoice date" value={formatDate(v.invoiceDate)} />
                 <Row label="Department" value={v.department} />
-                <Row label="PO No." value={v.poNumber} />
+                <Row label="PO No." value={v.poNumber} changed={changed('PO number')} />
                 <Row label="Nature of expense" value={v.natureOfExpenses} />
-                <Row label="Basic amount" value={money(v.basicAmount)} strong />
-                <Row label="Gross amount" value={money(v.grossAmount)} strong />
+                <Row label="Basic amount" value={money(v.basicAmount)} strong changed={changed('Amount (basic)')} />
+                <Row label="Gross amount" value={money(v.grossAmount)} strong changed={changed('Amount (gross)')} />
             </div>
 
             {v.description && (
-                <div style={{
+                <div className={changed('Description') ? 'al-changed' : undefined} style={{
                     background: 'var(--surface-2)', border: '1px solid var(--border)',
                     borderRadius: '8px', padding: '0.75rem 0.9rem', marginBottom: '1.25rem',
                 }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Description</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.2rem' }}>Description{changed('Description') && <span className="al-tag">Changed</span>}</div>
                     <div style={{ fontSize: '0.88rem', color: 'var(--text-body)' }}>{v.description}</div>
                 </div>
             )}

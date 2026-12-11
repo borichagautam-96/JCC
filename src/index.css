@@ -1767,398 +1767,6 @@ textarea.input-field:disabled {
     }
 }
 
-/* Team modal */
-.team-modal-overlay {
-    position: fixed;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1.5rem;
-    background: rgba(15, 23, 42, 0.45);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    z-index: 1400;
-    animation: team-overlay-fade 220ms ease both;
-}
-
-.team-modal-card {
-    position: relative;
-    width: min(900px, 94vw);
-    max-height: 90vh;
-    background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
-    border: 1px solid #cbd5e1;
-    border-radius: 24px;
-    padding: 1.6rem;
-    font-family: 'Space Grotesk', 'Inter', 'Segoe UI', sans-serif;
-    color: var(--text-strong);
-    overflow: hidden;
-    box-shadow: 0 20px 60px rgba(15, 23, 42, 0.18), 0 4px 16px rgba(15, 23, 42, 0.08);
-    animation: team-card-in 320ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-
-.team-modal-card::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image: linear-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-    background-size: 48px 48px;
-    mask-image: radial-gradient(circle at 20% 20%, rgba(0, 0, 0, 0.3), transparent 70%);
-    pointer-events: none;
-}
-
-.team-modal-card > * {
-    position: relative;
-    z-index: 1;
-}
-
-.team-modal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.2rem;
-}
-
-.team-modal-title {
-    display: flex;
-    align-items: center;
-    gap: 0.8rem;
-    font-weight: 600;
-}
-
-.team-modal-title h3 {
-    margin: 0;
-    font-size: 1.25rem;
-    letter-spacing: -0.01em;
-    color: var(--text-strong);
-}
-
-.team-modal-subtitle {
-    margin: 0.2rem 0 0;
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.16em;
-    color: rgba(51, 65, 85, 0.75);
-    font-family: 'Space Mono', 'Space Grotesk', 'Inter', sans-serif;
-}
-
-.team-modal-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    background: rgba(14, 165, 233, 0.12);
-    color: #0284c7;
-    border: 1px solid rgba(14, 165, 233, 0.3);
-}
-
-.team-modal-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-}
-
-.team-release-badge {
-    padding: 0.35rem 0.7rem;
-    border-radius: 999px;
-    border: 1px solid rgba(2, 132, 199, 0.4);
-    color: #0284c7;
-    background: rgba(14, 165, 233, 0.08);
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
-    font-family: 'Space Mono', 'Space Grotesk', 'Inter', sans-serif;
-    white-space: nowrap;
-}
-
-.team-modal-close {
-    border: 1px solid #cbd5e1;
-    background: #f1f5f9;
-    color: var(--text-body);
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: transform 160ms ease, background 160ms ease, border-color 160ms ease;
-}
-
-.team-modal-close:hover {
-    transform: translateY(-1px);
-    background: #e2e8f0;
-    border-color: #94a3b8;
-}
-
-.team-modal-body {
-    display: grid;
-    grid-template-columns: minmax(240px, 1fr) minmax(320px, 2.2fr);
-    gap: 1.2rem;
-    align-items: stretch;
-}
-
-.team-blueprint-panel {
-    position: relative;
-    background: rgba(241, 245, 249, 0.95);
-    color: var(--text-strong);
-    padding: 1.4rem;
-    border-radius: 18px;
-    border: 1px solid #cbd5e1;
-    overflow: hidden;
-    min-height: 240px;
-    animation: team-panel-in 340ms ease both;
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-}
-
-.team-blueprint-panel::after {
-    content: '';
-    position: absolute;
-    width: 240px;
-    height: 240px;
-    right: -80px;
-    bottom: -120px;
-    background: radial-gradient(circle, rgba(14, 165, 233, 0.12), transparent 68%);
-}
-
-.team-blueprint-kicker {
-    margin: 0 0 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    font-size: 0.68rem;
-    color: rgba(71, 85, 105, 0.85);
-    font-family: 'Space Mono', 'Space Grotesk', 'Inter', sans-serif;
-}
-
-.team-blueprint-title {
-    margin: 0 0 0.45rem;
-    font-size: 1.35rem;
-    color: var(--text-strong);
-}
-
-/* Info cards inside the blueprint panel */
-.team-info-cards {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-    margin-top: 0.8rem;
-    flex: 1;
-}
-
-.team-info-card {
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 0.6rem 0.85rem;
-    transition: background 180ms ease, border-color 180ms ease;
-}
-
-.team-info-card:hover {
-    background: #f0f9ff;
-    border-color: #7dd3fc;
-}
-
-.team-info-card-icon {
-    font-size: 1.2rem;
-    line-height: 1;
-    flex-shrink: 0;
-    width: 26px;
-    text-align: center;
-}
-
-.team-info-card-label {
-    font-size: 0.65rem;
-    text-transform: uppercase;
-    letter-spacing: 0.13em;
-    color: var(--text-muted);
-    font-family: 'Space Mono', 'Space Grotesk', 'Inter', sans-serif;
-    line-height: 1;
-    margin-bottom: 0.22rem;
-}
-
-.team-info-card-value {
-    font-size: 0.88rem;
-    font-weight: 600;
-    color: var(--text-strong);
-    line-height: 1;
-}
-
-.team-info-card-live {
-    color: #16a34a;
-}
-
-.team-modal-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 0.9rem;
-}
-
-.team-member-card {
-    text-align: center;
-    padding: 1.1rem 0.95rem;
-    border-radius: 18px;
-    border: 1px dashed #cbd5e1;
-    background: rgba(255, 255, 255, 0.75);
-    animation: team-member-in 320ms ease both;
-}
-
-.team-avatar {
-    width: 220px;
-    height: 220px;
-    border-radius: 14px;
-    margin: 0 auto 0.8rem;
-    padding: 2px;
-    background: linear-gradient(140deg, rgba(56, 189, 248, 0.8), rgba(34, 197, 94, 0.5));
-}
-
-.team-avatar-inner {
-    width: 100%;
-    height: 100%;
-    border-radius: 12px;
-    background: #f0f9ff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 1.1rem;
-    color: #0284c7;
-}
-
-.team-avatar-image {
-    width: 100%;
-    height: 100%;
-    border-radius: 14px;
-    object-fit: cover;
-    filter: contrast(1.08) saturate(1.05) brightness(1.02);
-}
-
-.team-name {
-    font-weight: 600;
-    color: var(--text-strong);
-    font-size: 0.92rem;
-}
-
-.team-role {
-    margin-top: 0.2rem;
-    font-size: 0.75rem;
-    color: var(--text-muted);
-}
-
-.team-email {
-    margin-top: 0.2rem;
-    font-size: 0.72rem;
-    color: var(--text-faint);
-}
-
-.team-card-placeholder {
-    display: grid;
-    gap: 0.4rem;
-    justify-items: center;
-    margin-top: 0.2rem;
-}
-
-.team-card-placeholder span {
-    display: block;
-    height: 6px;
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.4);
-}
-
-.team-card-placeholder span:first-child {
-    width: 70%;
-}
-
-.team-card-placeholder span:last-child {
-    width: 45%;
-}
-
-.team-modal-footer {
-    margin-top: 1.3rem;
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    letter-spacing: 0.18em;
-    color: var(--text-faint);
-    border-top: 1px solid #e2e8f0;
-    padding-top: 0.9rem;
-}
-
-@keyframes team-overlay-fade {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
-
-@keyframes team-card-in {
-    from {
-        opacity: 0;
-        transform: translateY(18px) scale(0.96);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-@keyframes team-member-in {
-    from {
-        opacity: 0;
-        transform: translateY(10px) scale(0.98);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-@keyframes team-panel-in {
-    from {
-        opacity: 0;
-        transform: translateY(10px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-@media (max-width: 720px) {
-    .team-modal-body {
-        grid-template-columns: 1fr;
-    }
-
-    .team-modal-card {
-        padding: 1.25rem;
-        border-radius: 18px;
-    }
-
-    .team-modal-actions {
-        flex-wrap: wrap;
-        justify-content: flex-end;
-    }
-}
-
-@media (max-width: 560px) {
-    .team-modal-footer {
-        flex-direction: column;
-        align-items: flex-start;
-        letter-spacing: 0.12em;
-    }
-}
 /* ── Animated hamburger menu button (morphs into an X when the sidebar is open) ──
    Shared by the JCC and Printing sections via AppShell. */
 .hamburger-btn {
@@ -2450,50 +2058,9 @@ textarea.input-field:disabled {
 }
 .voucher-extract-btn:not(:disabled):active { transform: scale(0.98); }
 
-/* Extraction — animated AI step sequence + progress bar */
-.voucher-extract-steps {
-    margin-top: 0.85rem;
-    padding: 0.85rem 1rem;
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
-    background: #F8FAFC;
-    animation: voucherCardIn 0.25s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.voucher-extract-bar { height: 6px; border-radius: 6px; background: #E2E8F0; overflow: hidden; margin-bottom: 0.75rem; }
-.voucher-extract-bar-fill {
-    height: 100%; border-radius: 6px;
-    background: linear-gradient(90deg, #3B82F6, #2563EB);
-    transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
-}
-.voucher-extract-bar-fill.is-complete { background: linear-gradient(90deg, #22C55E, #16A34A); }
-.voucher-extract-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
-.voucher-extract-step {
-    display: flex; align-items: center; gap: 0.6rem;
-    font-size: 0.85rem; color: var(--text-faint); opacity: 0.6;
-    transition: opacity 0.25s ease, color 0.25s ease;
-}
-.voucher-extract-step.is-active { opacity: 1; color: var(--text-strong); font-weight: 600; }
-.voucher-extract-step.is-done   { opacity: 1; color: var(--text-body); }
-.voucher-extract-step.is-final  { opacity: 1; color: #16A34A; font-weight: 700; }
-.voucher-extract-dot {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0;
-    background: #E2E8F0; color: #fff; font-size: 0.7rem; font-weight: 700;
-    transition: background 0.25s ease;
-}
-.voucher-extract-step.is-done   .voucher-extract-dot { background: #22C55E; }
-.voucher-extract-step.is-final  .voucher-extract-dot { background: #16A34A; }
-.voucher-extract-step.is-active .voucher-extract-dot { background: #2563EB; }
-.voucher-extract-spin {
-    width: 10px; height: 10px; border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.5); border-top-color: #fff;
-    animation: voucherSpin 0.7s linear infinite;
-}
-@keyframes voucherSpin { to { transform: rotate(360deg); } }
-
 @media (prefers-reduced-motion: reduce) {
     .voucher-file-card, .voucher-file-card-icon, .voucher-file-card-tick,
-    .voucher-extract-btn, .voucher-extract-steps, .voucher-extract-spin {
+    .voucher-extract-btn {
         animation: none;
     }
 }
@@ -2716,202 +2283,6 @@ textarea.input-field:disabled {
     }
     .global-search:hover .global-search-icon,
     .global-search-box.is-focus .global-search-icon { transform: none; }
-}
-
-/* ============================================================
-   Animated download button (parachute drop)
-   The button keeps its own design; the flight + meter live in a
-   fixed overlay anchored to the button, so nothing reflows and
-   no `overflow:hidden` ancestor can clip the animation.
-   ============================================================ */
-.dl-btn {
-    transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
-}
-.dl-btn:not(:disabled):hover {
-    transform: scale(1.02);
-    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.18);
-}
-.dl-btn.is-busy {
-    transform: scale(0.98);
-    opacity: 0.7;
-    cursor: default;
-}
-
-.dl-stage {
-    position: fixed;
-    width: 0;
-    height: 0;
-    z-index: 9999;
-    pointer-events: none;
-}
-
-/* ---- Flyer (arrow + parachute) ---- */
-.dl-flyer {
-    position: absolute;
-    left: 0;
-    top: -38px;
-    width: 40px;
-    margin-left: -20px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    will-change: transform;
-}
-.dl-sway {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    transform-origin: 50% 0;
-}
-.dl-chute {
-    display: block;
-    transform-origin: 50% 100%;
-    transform: scale(0.2, 0);
-    opacity: 0;
-}
-.dl-arrow {
-    display: block;
-    margin-top: -2px;
-}
-
-/* Launch: brief anticipation dip, then up ~80px */
-@keyframes dlLaunch {
-    0%   { transform: translateY(0); }
-    26%  { transform: translateY(6px); }
-    100% { transform: translateY(-80px); }
-}
-.dl-launch .dl-flyer {
-    animation: dlLaunch 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-/* Parachute opens at apex, then folds on landing */
-@keyframes dlChuteOpen {
-    0%   { transform: scale(0.2, 0); opacity: 0; }
-    60%  { opacity: 1; }
-    100% { transform: scale(1, 1); opacity: 1; }
-}
-@keyframes dlChuteFold {
-    from { transform: scale(1, 1); opacity: 1; }
-    to   { transform: scale(0.5, 0); opacity: 0; }
-}
-.dl-descend .dl-chute {
-    animation: dlChuteOpen 320ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-.dl-land .dl-chute,
-.dl-success .dl-chute {
-    animation: dlChuteFold 260ms ease-in forwards;
-}
-
-/* Very subtle drift while under canopy */
-@keyframes dlSway {
-    0%, 100% { transform: rotate(-2.5deg); }
-    50%      { transform: rotate(2.5deg); }
-}
-.dl-descend .dl-sway {
-    animation: dlSway 1.6s ease-in-out infinite;
-}
-
-/* Landing bounce (animations outrank the inline transform from rAF) */
-@keyframes dlLand {
-    0%   { transform: translateY(0); }
-    35%  { transform: translateY(-9px); }
-    65%  { transform: translateY(0); }
-    82%  { transform: translateY(-3px); }
-    100% { transform: translateY(0); }
-}
-.dl-land .dl-flyer {
-    animation: dlLand 280ms ease-out;
-}
-.dl-success .dl-flyer {
-    opacity: 0;
-    transition: opacity 0.25s ease;
-}
-
-/* ---- Progress meter, sits just under the button ---- */
-.dl-meter {
-    position: absolute;
-    left: 50%;
-    top: calc(var(--dl-h, 32px) + 8px);
-    width: 168px;
-    margin-left: -84px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
-    opacity: 0;
-    transition: opacity 0.25s ease;
-}
-.dl-descend .dl-meter,
-.dl-land .dl-meter,
-.dl-success .dl-meter { opacity: 1; }
-
-.dl-track {
-    flex: 1;
-    height: 5px;
-    border-radius: 999px;
-    background: #e8eef7;
-    overflow: hidden;
-}
-.dl-fill {
-    width: 0%;
-    height: 100%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #3b82f6, #2563eb);
-    will-change: width;
-}
-.dl-pct {
-    min-width: 34px;
-    text-align: right;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--text-body);
-    font-variant-numeric: tabular-nums;
-}
-
-/* ---- Success row ---- */
-.dl-done {
-    position: absolute;
-    left: 50%;
-    top: calc(var(--dl-h, 32px) + 42px);
-    width: 168px;
-    margin-left: -84px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border-radius: 8px;
-    background: #f0fdf4;
-    border: 1px solid #bbf7d0;
-    color: #15803d;
-    font-size: 0.74rem;
-    font-weight: 700;
-    white-space: nowrap;
-    animation: dlDoneIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-@keyframes dlDoneIn {
-    from { opacity: 0; transform: translateY(4px); }
-    to   { opacity: 1; transform: translateY(0); }
-}
-.dl-check {
-    stroke-dasharray: 26;
-    stroke-dashoffset: 26;
-    animation: dlDraw 420ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
-}
-@keyframes dlDraw {
-    to { stroke-dashoffset: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .dl-flyer, .dl-chute, .dl-sway, .dl-check, .dl-done {
-        animation: none !important;
-    }
-    .dl-btn:not(:disabled):hover { transform: none; }
-    .dl-check { stroke-dashoffset: 0; }
 }
 
 /* ============================================================
@@ -3197,9 +2568,6 @@ html.theme-switching * {
 [data-theme='dark'] .asset-voucher-section { background: linear-gradient(180deg, var(--surface-2) 0%, var(--surface) 70%); border-color: var(--border); }
 [data-theme='dark'] .asset-voucher-metric,
 [data-theme='dark'] .asset-voucher-card { background: var(--surface); border-color: var(--border); color: var(--text-strong); }
-[data-theme='dark'] .team-modal-card { background: linear-gradient(180deg, var(--surface) 0%, var(--surface-3) 100%); color: var(--text-strong); }
-[data-theme='dark'] .team-modal-close { background: var(--surface-3); color: var(--text-strong); }
-[data-theme='dark'] .team-info-card { background: var(--surface); border-color: var(--border); color: var(--text-strong); }
 [data-theme='dark'] .hamburger-btn { background: var(--surface); border-color: var(--border); }
 [data-theme='dark'] .hamburger-btn:hover { background: var(--hover); }
 
@@ -3275,19 +2643,13 @@ html.theme-switching * {
 [data-theme='dark'] .bell-btn { color: var(--text-secondary); }
 
 /* ---------- Download button overlay ---------- */
-[data-theme='dark'] .dl-meter { background: var(--surface); border-color: var(--border); }
-[data-theme='dark'] .dl-track { background: #0f172a; }
-[data-theme='dark'] .dl-pct { color: var(--text-primary); }
-[data-theme='dark'] .dl-done { background: rgba(34, 197, 94, 0.12); border-color: rgba(34, 197, 94, 0.35); color: #4ade80; }
 
 /* ---------- Upload / extraction ---------- */
-[data-theme='dark'] .voucher-file-card,
-[data-theme='dark'] .voucher-extract-steps {
+[data-theme='dark'] .voucher-file-card {
     background: var(--surface-2);
     border-color: var(--border);
     color: var(--text-primary);
 }
-[data-theme='dark'] .voucher-extract-bar { background: #0f172a; }
 
 /* ---------- Tailwind utility remap ----------
    The app uses a small set of Tailwind colour utilities for chrome
@@ -3407,8 +2769,6 @@ html.theme-switching * {
 .lg-module-card,
 .global-search-box,
 .theme-toggle,
-.dl-meter,
-.dl-done,
 .metric-card,
 .th-dropzone {
     position: relative;
@@ -3450,7 +2810,6 @@ html.theme-switching * {
 .lg-module-card::before,
 .global-search-box::before,
 .theme-toggle::before,
-.dl-meter::before,
 .metric-card::before,
 .th-dropzone::before {
     content: '';
@@ -3477,7 +2836,6 @@ html.theme-switching * {
 .lg-module-card::after,
 .global-search-box::after,
 .theme-toggle::after,
-.dl-meter::after,
 .metric-card::after,
 .th-dropzone::after {
     content: '';
@@ -3559,7 +2917,6 @@ html.theme-switching * {
 .global-search-box { border-radius: 999px; }
 .theme-toggle { border-radius: 50%; }
 .lg-glass-bar { border-radius: 0; }
-.dl-meter, .dl-done { border-radius: 14px; }
 .metric-card, .th-dropzone { border-radius: 16px; }
 
 /* The top bar is edge-lit on its bottom border only */
@@ -3590,7 +2947,6 @@ html.theme-switching * {
 
 /* Panels must not lift or they detach from their anchor */
 .bell-dropdown:hover,
-.dl-meter:hover,
 .lg-dialog-card:hover,
 .app-modal:hover,
 .voucher-modal:hover { transform: none; }
@@ -3627,7 +2983,7 @@ html.theme-switching * {
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .lg-mat, .lg-glass-bar, .bell-dropdown, .lg-dialog-card,
     .app-modal, .voucher-modal, .team-modal-card, .lg-module-card,
-    .global-search-box, .theme-toggle, .dl-meter, .dl-done, .metric-card, .th-dropzone {
+    .global-search-box, .theme-toggle, .metric-card, .th-dropzone {
         background: var(--surface) !important;
     }
 }
@@ -4855,9 +4211,11 @@ textarea.app-prompt-input { resize: vertical; min-height: 78px; line-height: 1.5
 @keyframes dpClose {
     from { opacity: 1; transform: translateY(0) scale(1); }
     to   { opacity: 0; transform: translateY(-8px) scale(0.98); }
+}
+/* These two sat INSIDE the keyframes block (a missing brace): the closing animation and the
+   open-upwards origin never applied, and the build warned "Expected percentage". */
 .dp-pop { transform-origin: top center; }
 .dp-pop.dp-up { transform-origin: bottom center; }
-}
 
 /* ---------- 6/7. Header + month nav arrows ---------- */
 .dp-head {
@@ -5070,3 +4428,19 @@ textarea.app-prompt-input { resize: vertical; min-height: 78px; line-height: 1.5
    dark ground. Give it the theme's own muted text colour instead. */
 [data-theme='dark'] .btn-icon-neutral { color: var(--text-muted, #94A3B8); }
 [data-theme='dark'] .btn-icon-neutral:hover { background: var(--hover, #334155); color: var(--text-strong, #F1F5F9); }
+
+/* ---------- Hub: Logistics card accent (amber) ---------- */
+:root {
+    --hub-amber-border: #FDE68A;
+    --hub-amber-icon-bg: #FEF3C7;
+    --hub-amber-icon: #B45309;
+    --hub-amber-title: #78350F;
+    --hub-amber-glow: rgba(245, 158, 11, 0.20);
+}
+[data-theme='dark'] {
+    --hub-amber-border: rgba(245, 158, 11, 0.38);
+    --hub-amber-icon-bg: rgba(245, 158, 11, 0.18);
+    --hub-amber-icon: #FCD34D;
+    --hub-amber-title: #FDE68A;
+    --hub-amber-glow: rgba(251, 191, 36, 0.28);
+}

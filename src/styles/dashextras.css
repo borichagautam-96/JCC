@@ -1,0 +1,189 @@
+/* ============================================================================
+   Dashboard extras (components/DashboardExtras.jsx + the clickable KPI cards)
+   Colours come from --stat-* tokens (they flip for dark mode); nothing is a fixed hex.
+   Motion sits under prefers-reduced-motion: no-preference. Loaded after myactions.css.
+   ============================================================================ */
+
+/* ---------- Clickable KPI cards ---------- */
+.metric-card.is-link { cursor: pointer; }
+.metric-card.is-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.kpi-go { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 0.78rem; font-weight: 600; color: var(--text-muted, #64748b); }
+.kpi-go svg { flex: none; }
+.metric-card.is-link:hover .kpi-go { color: var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+    .kpi-go { transition: color 160ms ease-out; }
+    .kpi-go svg { transition: transform 220ms var(--dx-ease-out, ease-out); }
+    .metric-card.is-link:hover .kpi-go svg { transform: translateX(4px); }
+}
+
+/* ---------- KPI tiles: sparkline and the "needs attention" edge ---------- */
+.kpi-spark { max-width: 190px; margin: 10px 0 2px; }
+.kpi-alert { --kpi-a: var(--stat-amber); }
+.kpi-alert.is-red { --kpi-a: var(--stat-red); }
+/* The glowing edge is its own layer, so it never fights the tile's own entrance or hover shadow. */
+.metric-card > .kpi-edge { position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--kpi-a) 55%, transparent), 0 10px 26px -14px color-mix(in srgb, var(--kpi-a) 70%, transparent); }
+.kpi-alert-note { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 2px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; color: var(--kpi-a); background: color-mix(in srgb, var(--kpi-a) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kpi-a) 28%, transparent); }
+.kpi-alert-note::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--kpi-a); }
+@media (prefers-reduced-motion: no-preference) {
+    /* The edge breathes (box-shadow only); a tile that is merely stale breathes slowly, a late one faster. */
+    .kpi-edge { animation: kpi-edge 3.4s ease-in-out infinite; }
+    .kpi-alert.is-red .kpi-edge { animation-duration: 2.1s; }
+    @keyframes kpi-edge {
+        0%, 100% { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--kpi-a) 40%, transparent), 0 10px 26px -14px color-mix(in srgb, var(--kpi-a) 45%, transparent); }
+        50% { box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--kpi-a) 78%, transparent), 0 14px 34px -12px color-mix(in srgb, var(--kpi-a) 85%, transparent); }
+    }
+    .kpi-alert-note::before { animation: kpi-dot 1.6s ease-in-out infinite; }
+    @keyframes kpi-dot { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.6); opacity: 0.55; } }
+}
+
+/* ---------- Two panels side by side ---------- */
+.dxp-row { align-items: start; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--spacing-lg, 20px); margin-bottom: var(--spacing-xl, 24px); }
+.dxp-row > .dxp { margin: 0; min-width: 0; }
+@media (max-width: 960px) { .dxp-row { grid-template-columns: 1fr; } }
+
+.dxp { padding: 16px 18px 18px; }
+.dxp-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.dxp-chip {
+    display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 11px;
+    color: var(--primary, #2563eb);
+    background: color-mix(in srgb, var(--primary, #2563eb) 12%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary, #2563eb) 22%, transparent);
+}
+.dxp-titles { flex: 1 1 140px; min-width: 0; }
+.dxp-title { margin: 0; font-size: 1.05rem; line-height: 1.2; color: var(--text-strong); }
+.dxp-sub { margin: 2px 0 0; font-size: 0.82rem; color: var(--text-muted, #64748b); }
+
+.dxp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border, #e2e8f0); font-size: 0.82rem; color: var(--text-muted, #64748b); }
+.dxp-foot strong { color: var(--text-strong); }
+.dxp-foot-total { color: var(--text-body, #334155); font-weight: 600; }
+
+/* ---------- Recent activity ---------- */
+.dxa-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.dxa-btn {
+    display: flex; align-items: center; gap: 12px; width: 100%; margin: 0; padding: 8px 8px;
+    border: 0; border-radius: 12px; background: transparent; box-shadow: none; text-align: left;
+    font-family: inherit; color: var(--text-body, #334155); cursor: pointer;
+}
+.dxa-btn:disabled { cursor: default; }
+.dxa-btn:not(:disabled):hover { background: color-mix(in srgb, var(--c) 9%, transparent); }
+.dxa-btn:focus-visible { outline: 2px solid var(--c); outline-offset: -2px; }
+.dxa-icon {
+    display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 10px;
+    color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent);
+}
+.dxa-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dxa-line { font-size: 0.88rem; color: var(--text-body, #334155); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dxa-line strong { color: var(--text-strong); font-weight: 650; }
+.dxa-ref { font-size: 0.82rem; color: var(--text-strong); }
+.dxa-sub { font-size: 0.78rem; color: var(--text-muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dxa-time { flex: none; font-size: 0.76rem; color: var(--text-muted, #64748b); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+    .dxa-item { animation: dxp-in 380ms var(--dx-ease-out, ease-out) backwards; animation-delay: calc(var(--i, 0) * 45ms + 100ms); }
+    .dxa-btn { transition: background-color 160ms ease-out; }
+    @keyframes dxp-in { from { opacity: 0; transform: translateY(8px); } }
+}
+
+/* ---------- POs running low ---------- */
+.lowpo {
+    margin-bottom: 16px; padding: 12px 14px 14px; border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--stat-amber) 30%, transparent);
+    background: color-mix(in srgb, var(--stat-amber) 8%, var(--surface, #fff));
+}
+.lowpo-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
+.lowpo-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 9px; color: var(--stat-amber); background: color-mix(in srgb, var(--stat-amber) 18%, transparent); }
+.lowpo-title { font-weight: 700; font-size: 0.95rem; color: var(--text-strong); }
+.lowpo-sub { font-size: 0.8rem; color: var(--text-muted, #64748b); }
+.lowpo-chips { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+.lowpo .lowpo-chip {
+    position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 150px; max-width: 220px; margin: 0;
+    padding: 9px 12px 9px 16px; overflow: hidden; text-align: left; font-family: inherit; cursor: pointer;
+    border-radius: 12px; color: var(--text-body, #334155);
+    border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+    background: color-mix(in srgb, var(--c) 10%, var(--surface, #fff));
+    box-shadow: none; text-shadow: none;
+}
+.lowpo .lowpo-chip::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 4px 4px 0; background: var(--c); }
+.lowpo .lowpo-chip:hover { border-color: color-mix(in srgb, var(--c) 50%, transparent); background: color-mix(in srgb, var(--c) 15%, var(--surface, #fff)); }
+.lowpo .lowpo-chip:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.lowpo-chip-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--text-strong); font-size: 0.9rem; }
+.lowpo-pct { font-weight: 800; color: var(--c); }
+.lowpo-chip-vendor { font-size: 0.78rem; color: var(--text-muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lowpo-chip-left { font-size: 0.82rem; font-weight: 650; color: var(--c); }
+.lowpo-more { align-self: center; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+@media (prefers-reduced-motion: no-preference) {
+    .lowpo { animation: dxp-in 420ms var(--dx-ease-out, ease-out) backwards; }
+    .lowpo-chip { animation: dxp-in 420ms var(--dx-ease-soft, ease-out) backwards; animation-delay: calc(var(--i, 0) * 60ms + 120ms); transition: background-color 160ms ease-out, border-color 160ms ease-out, transform 200ms var(--dx-ease-out, ease-out); }
+    .lowpo .lowpo-chip:hover { transform: translateY(-2px); }
+    .lowpo .lowpo-chip:active { transform: scale(0.98); transition-duration: 90ms; }
+}
+/* The row a chip jumped to. */
+tr.po-flash > td { background: color-mix(in srgb, var(--stat-amber) 22%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+    tr.po-flash > td { animation: po-flash 1500ms ease-out; }
+    @keyframes po-flash { from { background: color-mix(in srgb, var(--stat-amber) 38%, transparent); } }
+}
+
+/* ---------- Age chip (assigned invoices) ---------- */
+.age-chip {
+    display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+    font-size: 0.78rem; font-weight: 650; line-height: 1.3; color: var(--c); font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--c) 13%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 24%, transparent);
+}
+.age-chip.is-fresh { --c: var(--stat-emerald); }
+.age-chip.is-stale { --c: var(--stat-amber); }
+.age-chip.is-late { --c: var(--stat-red); }
+.age-chip.is-done { --c: var(--stat-blue); }
+.age-chip.is-none { --c: var(--text-muted, #64748b); box-shadow: none; background: transparent; }
+
+/* ---------- Phones ---------- */
+@media (max-width: 520px) {
+    .dxp .ch-bar-label { width: 96px !important; }
+    .dxp .ch-bar-value { width: 58px !important; }
+    .dxa-line, .dxa-sub { white-space: normal; }
+    .lowpo .lowpo-chip { flex: 1 1 100%; max-width: none; }
+}
+
+/* ---------- Dashboard tabs ---------- */
+.dash-tabs { margin: 0 0 var(--spacing-lg, 20px); overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none; }
+.dash-tabs::-webkit-scrollbar { display: none; }
+.dash-tabs .glass-tabs { display: inline-flex; }
+.glass-tab-badge {
+    display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+    font-size: 0.72rem; font-weight: 700; line-height: 1.5; font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--text-muted, #64748b) 16%, transparent); color: var(--text-body, #334155);
+}
+.glass-tab-badge.is-red { background: color-mix(in srgb, var(--stat-red) 16%, transparent); color: var(--stat-red); }
+.glass-tab-badge.is-amber { background: color-mix(in srgb, var(--stat-amber) 18%, transparent); color: var(--stat-amber); }
+/* On the selected (blue) tab the badge goes white so it stays readable. */
+.glass-tab[aria-selected="true"] .glass-tab-badge { background: rgba(255, 255, 255, 0.24); color: #fff; }
+
+.dash-pane > .dxp, .dash-pane > .dxp-row, .dash-pane > .lowpo { margin-bottom: var(--spacing-lg, 20px); }
+.dash-pane > .dxp-row { margin-bottom: 0; }
+/* The tables show 5 rows then "Show all", so they no longer need an inner scrollbar. */
+.dash-pane .table-scroll { max-height: none; overflow-y: visible; overflow-x: auto; }
+.dash-more { display: flex; justify-content: center; margin-top: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+    .dash-pane { animation: dash-pane-in 360ms var(--dx-ease-out, ease-out) backwards; }
+    @keyframes dash-pane-in { from { opacity: 0; transform: translateY(8px); } }
+}
+
+/* On a phone: Total Dues across the top, the other two side by side, so the cards take one screen, not three. */
+@media (max-width: 560px) {
+    .dash-kpis { grid-template-columns: 1fr 1fr !important; gap: 12px !important; }
+    .dash-kpis > :first-child { grid-column: 1 / -1; }
+    .dash-kpis .kpi-go { display: none; }
+    .dash-kpis .metric-value { font-size: 1.5rem; }
+}
+/* The tab bar scrolls sideways on a phone instead of wrapping onto several rows. */
+.dash-tabs .glass-tabs { flex-wrap: nowrap; width: max-content; max-width: none; }
+.dash-tabs .glass-tab { flex: none; white-space: nowrap; }
+
+/* ---------- Overview: a left stack (ring + top vendors) beside the tall activity card, so it fills
+   evenly however little data there is ---------- */
+.dxp-row--overview { align-items: stretch; }
+.dxp-col { display: flex; flex-direction: column; gap: var(--spacing-lg, 20px); min-width: 0; }
+.dxp-col > .dxp { margin: 0; }
+.dxp-row--overview > .dxp { display: flex; flex-direction: column; }
+.dxp-row--overview > .dxp > .dx-empty { flex: 1; display: grid; align-content: center; justify-items: center; }
+.dxp-ring { display: flex; justify-content: center; padding: 4px 0 2px; }
